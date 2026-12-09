@@ -28,7 +28,7 @@ The buildings and streets in these images come from [OpenStreetMap](https://www.
 |---|---|---|
 | **A post hides the sign's last letter.** The sign hung 7 cm past its post. Now it's centered between its posts. | ![The sign reads "Chicago/Halstec": a post hides the final d](docs/images/sign-before.jpg) | ![The same sign, centered between its posts, reads "Chicago/Halsted"](docs/images/sign-after.jpg) |
 | **A step where there shouldn't be one.** The station floor tilted with the track (1.4°), so it ended up 10 cm above the sidewalk at one end and 12 cm below it at the other. Now it's level. | ![A visible lip and sloping edge where the paved floor meets the sidewalk](docs/images/floor-step-before.jpg) | ![The paved floor meets the sidewalk flush, with no edge](docs/images/floor-step-after.jpg) |
-| **Two passengers in the same spot.** The two in black on the left were placed inside each other. Now they stand far enough apart that they don't overlap. | ![Two passengers on the platform merged into one figure](docs/images/people-before.jpg) | ![Passengers on the platform standing well apart](docs/images/people-after.jpg) |
+| **Two passengers in the same spot.** At the foot of the stairs, the man in blue and the woman behind him were placed inside each other. Now they stand far enough apart that they don't overlap. | ![A man in blue and a woman with a green suitcase merged into one figure on the platform](docs/images/people-before.jpg) | ![The man in blue, now standing clear of the others, beside a bicycle](docs/images/people-after.jpg) |
 
 ## Quick start
 
