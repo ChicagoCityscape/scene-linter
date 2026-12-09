@@ -1,0 +1,53 @@
+{
+  "name": "scene-linter",
+  "version": "0.1.0",
+  "description": "Check a three.js scene for signs cut by structures, people in walls or off the floor, and small unintended steps between walking surfaces",
+  "license": "CC0-1.0",
+  "author": "Steven Vance (Chicago Cityscape)",
+  "type": "module",
+  "exports": {
+    ".": "./src/lint.js"
+  },
+  "bin": {
+    "scene-linter": "bin/scene-lint.mjs"
+  },
+  "files": [
+    "src",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/",
+    "example": "node bin/scene-lint.mjs . --page examples/index.html"
+  },
+  "keywords": [
+    "three",
+    "threejs",
+    "lint",
+    "scene",
+    "collision",
+    "3d"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "peerDependencies": {
+    "puppeteer-core": ">=21",
+    "three": ">=0.150.0"
+  },
+  "peerDependenciesMeta": {
+    "puppeteer-core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.0.0",
+    "three": "^0.187.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ChicagoCityscape/scene-linter.git"
+  },
+  "homepage": "https://github.com/ChicagoCityscape/scene-linter"
+}
