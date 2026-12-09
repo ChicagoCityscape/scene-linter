@@ -62,7 +62,7 @@ shadow-only, colour-masked (`colorWrite: false`), additive, `BackSide` only, or 
 
 ### Signs
 
-Each sign has one or more faces: a `w` x `h` rectangle centred on the face's origin, facing its local +z. Each face is
+Each sign has one or more faces: a `w` x `h` rectangle centered on the face's origin, facing its local +z. Each face is
 its own plane, so a two-sided sign can be two planes back to back or two planes either side of a box.
 
 | Issue | How it is found | Thresholds |
@@ -81,7 +81,7 @@ Each person has a position (their feet), a radius, and optionally the mesh or gr
 | Issue | How it is found | Thresholds |
 |-------|-----------------|------------|
 | `people-overlap` | Two people in the same `group` (or both with none) are closer than the sum of their radii. It is confirmed when one's vertices fall inside the other's convex outline (x, z). | `radius`, or `personRadius` 0.5 m |
-| `person-in-structure` | Rays go out from the body's centre at three heights (0.25-0.6, 0.6-1.2 and 1.2-1.9 m) in 12 directions. Each ray is as long as the body reaches that way (its own vertices in a 30° sector, or its radius with no mesh). A hit `personGap` or more short of that is reported. | `personGap` 0.03 m |
+| `person-in-structure` | Rays go out from the body's center at three heights (0.25-0.6, 0.6-1.2 and 1.2-1.9 m) in 12 directions. Each ray is as long as the body reaches that way (its own vertices in a 30° sector, or its radius with no mesh). A hit `personGap` or more short of that is reported. | `personGap` 0.03 m |
 | `person-off-floor` | The floor straight below is more than `floorGap` from the feet, either sunk in or floating. | `floorGap` 0.03 m |
 
 ### Floors
@@ -91,7 +91,7 @@ models' round numbers. A surface is a hit whose normal has y > 0.7, within the a
 
 A surface is **walkable** if it has `headroom` clear above it and can be reached from a seed by steps of `maxStep` or
 less. Seeds are the area's `seeds`, the global `seeds` inside it, and the people standing in it. With none of those,
-the flood fill starts from the topmost surface with headroom at the area's centre.
+the flood fill starts from the topmost surface with headroom at the area's center.
 
 A **step** is two neighbouring walkable, flat surfaces (normal y > 0.95) whose heights differ by `minStep` to
 `maxStep`. The heights are measured on the two triangles' planes at the midpoint between the samples, so ramps and
