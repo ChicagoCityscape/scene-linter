@@ -1,29 +1,34 @@
 # scene-linter
 
-Check a three.js scene for defects that are easy to miss until they show up in a render:
+I kept finding the same three mistakes in a 3D model of a train station, and only after rendering a video: a post
+hiding the last letter of a sign, two passengers standing inside each other, and a 10 cm lip where the station floor
+met the sidewalk. So I wrote a script to find them first.
 
-- **Signs** cut into or hidden by a structure (a post through the sign face, a wall flush with it, a beam in front of it)
-- **People** standing in each other, in a wall, or off the floor
-- **Floors** with small unintended steps where two walking surfaces meet (a 5 cm lip between two slabs that should be level)
+scene-linter checks a three.js scene for:
 
-It works on the scene's geometry and world matrices only, with no renderer, so it runs in a browser page (through the
-CLI, with headless Chrome) or directly in Node with `three`.
+- **Signs** cut into or hidden by a structure (a post through the sign, a beam in front of it)
+- **People** standing in each other, in a wall, or floating above the floor
+- **Floors** with small steps where two surfaces should be level
 
-License: [CC0 1.0](LICENSE) (public domain). Use it for anything, no attribution required.
+It only reads the scene's geometry, so it doesn't need to render anything. It runs in a browser page (through the
+command line tool, with headless Chrome) or straight in Node.
+
+License: [CC0 1.0](LICENSE). It's in the public domain; use it for anything.
 
 ## What it catches
 
-Real defects from the scene it was written for: a proposed train station at Chicago Ave and Halsted St in
-[a three.js cab-ride film](https://tunnel.stevevance.net/cabride/) of a regional rail tunnel in Chicago. Each was first
-spotted by eye in a rendered video, then fixed. The linter now finds this kind of problem before a render.
+These are real mistakes from the scene I wrote it for: a proposed train station at Chicago Ave and Halsted St in
+[a cab-ride film](https://tunnel.stevevance.net/cabride/) about a regional rail tunnel in Chicago. I spotted each one
+by eye in a rendered video, then fixed it.
+
+The buildings and streets in these images come from [OpenStreetMap](https://www.openstreetmap.org/copyright),
+© OpenStreetMap contributors.
 
 | | Before | After |
 |---|---|---|
-| **Sign text hidden by a structure.** The sign hung 7 cm past one of its two posts, so the post hid the last letter, "d". The sign is now centered between its posts. | ![The sign reads "Chicago/Halstec": a post hides the final d](docs/images/sign-before.jpg) | ![The same sign, centered between its posts, reads "Chicago/Halsted"](docs/images/sign-after.jpg) |
-| **A step between walking surfaces.** The station's floor followed the track's 1.4° sideways tilt, so where it met the sidewalk it stood 10 cm above it at one end and 12 cm below it at the other. The floor is now level and flush. | ![A visible lip and sloping edge where the paved floor meets the sidewalk](docs/images/floor-step-before.jpg) | ![The paved floor meets the sidewalk flush, with no edge](docs/images/floor-step-after.jpg) |
-| **People colliding.** Two waiting passengers (left, in black) were placed inside each other. People are now placed at least the sum of their radii apart. | ![Two passengers on the platform merged into one figure](docs/images/people-before.jpg) | ![Passengers on the platform standing well apart](docs/images/people-after.jpg) |
-
-The "before" images are frames from the rendered videos; the "after" images are stills of the fixed scene.
+| **A post hides the sign's last letter.** The sign hung 7 cm past its post. Now it's centered between its posts. | ![The sign reads "Chicago/Halstec": a post hides the final d](docs/images/sign-before.jpg) | ![The same sign, centered between its posts, reads "Chicago/Halsted"](docs/images/sign-after.jpg) |
+| **A step where there shouldn't be one.** The station floor tilted with the track (1.4°), so it ended up 10 cm above the sidewalk at one end and 12 cm below it at the other. Now it's level. | ![A visible lip and sloping edge where the paved floor meets the sidewalk](docs/images/floor-step-before.jpg) | ![The paved floor meets the sidewalk flush, with no edge](docs/images/floor-step-after.jpg) |
+| **Two passengers in the same spot.** The two in black on the left were placed inside each other. Now they stand far enough apart that they don't overlap. | ![Two passengers on the platform merged into one figure](docs/images/people-before.jpg) | ![Passengers on the platform standing well apart](docs/images/people-after.jpg) |
 
 ## Quick start
 
@@ -48,63 +53,43 @@ scene-lint: 3 issue(s) in 1 s  (triangles 52, ..., curbsSkipped 1, ...)
    - lower: "slab A" MeshStandard #bbbbbb
 ```
 
-The example's 15 cm curb is not reported (a curb height).
+The example scene also has a 15 cm curb, which isn't reported (curbs are supposed to be steps).
 
 ## How it works
 
-The scene's triangles near the areas, people and signs are gathered in world space into a grid (1 m cells, with big
-triangles in 32 m cells), and rays and slabs are tested against them directly. three.js's `Raycaster` would test every
-triangle of a big merged mesh on every ray.
-
-Left out of every check: hidden objects, objects not on layer 0, sprites, and meshes whose material is invisible,
-shadow-only, colour-masked (`colorWrite: false`), additive, `BackSide` only, or transparent and nearly invisible
-(opacity under 0.05 or `depthWrite: false`). The people's own meshes are also left out.
+It gathers the scene's triangles into a grid and shoots rays at them. (three.js's own `Raycaster` is too slow for
+this, because it tests every triangle of a big merged mesh on every ray.) Hidden and invisible objects are skipped.
 
 ### Signs
 
-Each sign has one or more faces: a `w` x `h` rectangle centered on the face's origin, facing its local +z. Each face is
-its own plane, so a two-sided sign can be two planes back to back or two planes either side of a box.
+A sign is a rectangle that faces its local +z. The script reports three problems:
 
-| Issue | How it is found | Thresholds |
-|-------|-----------------|------------|
-| `sign-cut` | Another object is inside a slab `signSlab` either side of a face, within the face rectangle shrunk by `signSlab`. It reaches at least `minCut` in from the sign's edge and more than `signSlab` out on both sides (a post or wall through the sign). | `signSlab` 0.01 m, `minCut` 0.03 m |
-| `sign-flush` | The same, but on one side only. The object lies in the sign's plane, so it can z-fight. | as above |
-| `sign-blocked` | Rays go straight out `signClearance` from 14 x 5 points on each face. A face blocked at some points is reported with the share blocked. A face blocked at every point faces a wall or sits inside a sign box, which is fine unless every face is. | `signClearance` 0.5 m |
+| Issue | What it means | Thresholds |
+|-------|---------------|------------|
+| `sign-cut` | Something passes through the sign, at least `minCut` in from its edge. | `minCut` 0.03 m |
+| `sign-flush` | Something lies in the sign's plane on one side, so the two can flicker (z-fighting). | `signSlab` 0.01 m |
+| `sign-blocked` | Something stands within `signClearance` in front of part of the sign. | `signClearance` 0.5 m |
 
-The default convention for finding signs is `object.userData.sign = { w, h }` on a group whose child meshes are the
-faces. Pass `isSign(object) -> { w, h, faces? } | null` to use your own.
+By default, a sign is a group with `object.userData.sign = { w, h }`, and its child meshes are the faces. Pass
+`isSign(object) -> { w, h, faces? } | null` if your scene marks signs differently.
 
 ### People
 
-Each person has a position (their feet), a radius, and optionally the mesh or group that draws them.
+Each person is a position (their feet) and a radius, plus the mesh that draws them if you have it.
 
-| Issue | How it is found | Thresholds |
-|-------|-----------------|------------|
-| `people-overlap` | Two people in the same `group` (or both with none) are closer than the sum of their radii. It is confirmed when one's vertices fall inside the other's convex outline (x, z). | `radius`, or `personRadius` 0.5 m |
-| `person-in-structure` | Rays go out from the body's center at three heights (0.25-0.6, 0.6-1.2 and 1.2-1.9 m) in 12 directions. Each ray is as long as the body reaches that way (its own vertices in a 30° sector, or its radius with no mesh). A hit `personGap` or more short of that is reported. | `personGap` 0.03 m |
-| `person-off-floor` | The floor straight below is more than `floorGap` from the feet, either sunk in or floating. | `floorGap` 0.03 m |
+| Issue | What it means | Thresholds |
+|-------|---------------|------------|
+| `people-overlap` | Two people are closer than their radii added together. | `radius`, or `personRadius` 0.5 m |
+| `person-in-structure` | Part of a person is inside a wall, post or bench. | `personGap` 0.03 m |
+| `person-off-floor` | The floor is more than `floorGap` above or below their feet. | `floorGap` 0.03 m |
 
 ### Floors
 
-In each area, vertical rays are cast on a grid every `step` metres. The grid is offset 13.7 mm so it misses the
-models' round numbers. A surface is a hit whose normal has y > 0.7, within the area's y range.
+In each area, the script samples the floor on a grid every 25 cm. It looks for places people can walk to and flags
+any step between 1 and 30 cm. Ramps and tilted floors aren't steps.
 
-A surface is **walkable** if it has `headroom` clear above it and can be reached from a seed by steps of `maxStep` or
-less. Seeds are the area's `seeds`, the global `seeds` inside it, and the people standing in it. With none of those,
-the flood fill starts from the topmost surface with headroom at the area's center.
-
-A **step** is two neighbouring walkable, flat surfaces (normal y > 0.95) whose heights differ by `minStep` to
-`maxStep`. The heights are measured on the two triangles' planes at the midpoint between the samples, so ramps and
-canted floors are not steps. Neighbouring step edges of about the same height are joined into one issue (`floor-step`).
-
-These are not reported:
-
-- **Stair treads.** A step onto an `InstancedMesh`, when `instancedStairs` is on. This is a heuristic that fits
-  scenes that draw treads as instances; turn it off if your stairs aren't instanced or your floors are. The same step
-  repeated within `stairRepeat` also counts as a stair.
-- **Decals and overlays.** A layer on one side lines up within `minStep` with the other side's surface.
-- **Ledges** narrower than two samples.
-- **Curbs.** A run of steps whose median height is within `curbTolerance` of one of `curbs`.
+It skips stair treads (anything drawn with an `InstancedMesh`, or the same step repeated), decals laid on a floor,
+narrow ledges, and curbs.
 
 | Option | Default |
 |--------|---------|
@@ -117,9 +102,6 @@ These are not reported:
 | `instancedStairs` | `true` |
 | `stairRepeat` | 0.6 m |
 | `maxColumns` | 4,000,000 per area (a bigger area is skipped and listed in `stats.floorsSkipped`) |
-
-`probe: [[x, z], ...]` lists the surfaces found at those points in `stats.probe`, for checking the check. Each
-surface is printed as y, followed by `*` if walkable, `~` if sloped, or `^` if it has less than the headroom.
 
 ## API
 
@@ -139,9 +121,8 @@ const { issues, stats } = lintScene({
 });
 ```
 
-Areas are axis-aligned world boxes. Each is `{ name, min, max, seeds? }` with `[x, y, z]` arrays or vectors, or a
-`THREE.Box3` with a `name`. x and z must be finite for the floors check. Every option is listed with its default at the
-top of `src/lint.js`.
+Areas are boxes in world coordinates (`{ name, min, max }`, or a named `THREE.Box3`). Every option and its default is
+at the top of `src/lint.js`.
 
 Each issue looks like this:
 
@@ -151,15 +132,13 @@ Each issue looks like this:
   cam: { from: [x, y, z], to: [x, y, z] } }   // a viewpoint for a still of it
 ```
 
-`lintScene` calls `scene.updateMatrixWorld(true)` first. Set the scene to the state you want checked (time of day,
-animated parts, hidden vehicles) before calling it.
+Set the scene up the way you want it checked (time of day, moving parts, hidden vehicles) before you call `lintScene`.
 
 ### Node
 
-`lintScene` needs no WebGL, only `three` and the scene. Loaders that need a DOM, such as texture loaders, won't run in
-Node, but geometry is all the checks use. See `test/lint.test.js`.
+It doesn't need WebGL, only `three` and your scene, so it runs in Node too. See `test/lint.test.js`.
 
-## CLI
+## Command line
 
 ```
 scene-linter [dir | url] [--page index.html] [--hook __sceneLint] [--json] [--shots <dir>]
@@ -169,33 +148,24 @@ scene-linter [dir | url] [--page index.html] [--hook __sceneLint] [--json] [--sh
            [--wait-for-chrome]
 ```
 
-- If you give a directory (default `.`), it is served on 127.0.0.1 and `--page` is opened from it. A URL is opened
-  as is.
-- Chrome comes from `--chrome`, then `CHROME`, then puppeteer's `channel: "chrome"` (the installed Google Chrome). It
-  always gets `--ignore-gpu-blocklist`. On macOS it also gets `--use-angle=metal`. Add more flags with
-  `--chrome-args` or `CHROME_ARGS`.
-- `--json` prints `{ seconds, stats, issues }`. The readable report lists issues that are alike except for their
-  numbers once, with where the others are.
-- `--shots dir` saves a still of each issue as `<dir>/<n>-<type>.jpg`. This needs a `camera` function on the hook.
-- `--wait-for-chrome` waits up to 20 minutes for any other headless Chrome to exit first, for machines that can only
-  run one at a time.
-- The exit code is 1 if it finds issues, 0 if the scene is clean, and 2 on an error.
+Point it at a folder (it serves it locally) or a URL. It opens the page in headless Chrome, waits for your scene, and
+prints a report. A few flags worth knowing:
 
-Settings are read in this order, with later ones winning:
+- `--json` prints the issues as JSON.
+- `--shots dir` saves a picture of each issue (your page needs a `camera` function for this).
+- `--wait-for-chrome` waits for any other headless Chrome to finish first, for computers without much memory.
 
-1. `scene-lint.config.json` in the working directory (or `--config`). Its keys match the flags, plus `target`,
-   `waitForChrome`, and `options` for `lintScene`.
-2. The hook's own `options`.
-3. The flags.
+It exits with 1 when it finds something, 0 when the scene is clean, and 2 on an error.
+
+Settings can also go in `scene-lint.config.json`:
 
 ```json
 { "target": "public", "page": "viewer.html", "options": { "curbs": [0.13, 0.15], "headroom": 2.1 } }
 ```
 
-### The hook contract
+### Connecting your page
 
-The page sets a global (`window.__sceneLint`, or the name given with `--hook`). It can be the object below, a function
-that returns it, or a promise of it.
+Your page sets a global, `window.__sceneLint`, once the scene has finished loading:
 
 ```js
 window.__sceneLint = {
@@ -206,34 +176,22 @@ window.__sceneLint = {
 };
 ```
 
-Set it once the scene is fully built and loaded. The CLI waits up to `--timeout` seconds for it. `lintScene` is sent
-into the page as source text and run with `eval`, so a page with a strict Content-Security-Policy needs
-`'unsafe-eval'` while it is being checked.
+(If your page has a strict Content-Security-Policy, it needs `'unsafe-eval'` while it's being checked.)
 
-## Known false positives and limits
+## What it gets wrong
 
-- **A slab laid on top of another floor reads as an overlay.** If its bottom face coincides with the floor, its edge
-  is not reported. A raised slab that replaces the floor (two slabs side by side) is reported.
-- **Curbs of other heights are reported.** A curb that isn't one of `curbs` (± `curbTolerance`) shows up as a step,
-  for example a 13 cm curb over a roadway laid 2 cm up. Add its height to `curbs`.
-- **Stairs drawn as ordinary meshes are usually skipped, but not always.** The `stairRepeat` rule catches most of
-  them. Short stairs of one or two steps may be reported.
-- **Ramps and canted floors are fine, but a sloped surface that meets a flat one is a judgement call.** It isn't
-  compared, because only flat surfaces (normal y > 0.95) are.
-- **A sign face that faces a wall is not reported,** as long as another face is clear. A one-sided sign against a
-  wall reads as covered.
-- **Hanger rods and brackets that meet a sign's edge** reach less than `minCut` in and are not reported. Raise
-  `minCut` if yours reach further by design.
-- **People are a cylinder of rays.** Arms and props outside the three height bands (0.25-1.9 m) are not tested
-  against structures.
-- **The floor grid samples every `step`.** Defects narrower than two samples are missed by design (see ledges above).
+It's not perfect. Things to watch for:
 
-## Adapting an existing project
+- **Curbs of other heights get reported.** Add their heights to `curbs`.
+- **Short stairs** of one or two steps may be reported if they aren't drawn as instances.
+- **A slab laid on top of a floor** looks like a decal, so its edge isn't reported.
+- **People are checked as a cylinder**, so an arm or a bag sticking out isn't tested.
+- **Anything smaller than the floor grid** (25 cm) can slip through.
 
-To adapt a scene whose positions are measured along a line (a railway, a road), make an area for each place to check,
-and pass a `locate` that turns a world point back into the line's own coordinates. For example, for a rail film whose
-scene exposes `at(d, lat, y)` (a world point at distance `d` along the line and `lat` to the side), `stations` and
-`peopleSpots`, a page could set the hook like this:
+## Using it with a scene laid out along a line
+
+My scene is a rail line, so everything in it is placed by distance along the track. If yours is too, make one area per
+place to check, and give `locate` a function that turns a world point back into your own coordinates:
 
 ```js
 const box = (pts) => new THREE.Box3().setFromPoints(pts);
@@ -250,5 +208,4 @@ window.__sceneLint = {
 };
 ```
 
-An axis-aligned box around a curved or diagonal stretch of line takes in more than the station. That is harmless but
-slower; split long areas into several boxes if it matters.
+If you build something with it, or find a mistake it should catch, I'd like to hear about it. Open an issue.
