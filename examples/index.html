@@ -26,11 +26,11 @@ renderer.render(scene, camera);
 // the hook scene-lint waits for
 window.__sceneLint = {
   THREE, scene, areas, people, seeds,
-  // for --shots: look from `from` to `to`, render, and hand back the picture
+  // for --shots and --confirm-flicker: look from `from` to `to`, render, and hand back the canvas
   camera(from, to) {
     camera.position.set(...from); camera.lookAt(...to);
     renderer.render(scene, camera);
-    return renderer.domElement.toDataURL("image/jpeg", 0.85);
+    return renderer.domElement;                     // (the canvas: --shots saves it, --confirm-flicker reads it)
   },
 };
 </script>

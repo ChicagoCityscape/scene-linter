@@ -7,7 +7,7 @@ import { buildScene } from "../examples/scene.js";
 
 test("finds each planted defect, and only those", () => {
   const { issues, stats } = lintScene({ THREE, ...buildScene(THREE) });
-  assert.deepEqual(issues.map((is) => is.type).sort(), ["floor-step", "people-overlap", "sign-cut"]);
+  assert.deepEqual(issues.map((is) => is.type).sort(), ["flicker", "floor-step", "people-overlap", "sign-cut"]);
   const step = issues.find((is) => is.type === "floor-step");
   assert.ok(Math.abs(step.amount - 0.05) < 0.002, `step ${step.amount}`);
   assert.ok(Math.abs(step.at.x) < 0.2, `step at x ${step.at.x}`);

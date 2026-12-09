@@ -11,7 +11,7 @@
  *
  * Rays are cast against the scene's own triangles, gathered in world space into a grid near the areas, the people and
  * the signs (three.js's Raycaster would test every triangle of a big merged mesh on every ray). Triangles of hidden
- * objects, of shadow-only, colour-masked, additive, back-side-only or near-invisible materials, and of the people
+ * objects, of shadow-only, color-masked, additive, back-side-only or near-invisible materials, and of the people
  * themselves are left out.
  *
  * Inputs (all world space, metres, y up):
@@ -28,8 +28,10 @@
  *   options see DEFAULTS below
  *
  * Each issue: { type, area, at: { x, y, z, ...locate }, amount, what, objects: [descriptions], cam: { from, to } }.
+ * render?(from, to) -> { data, width, height } (RGBA, like ImageData): with options.confirmFlicker, keeps only the
+ * flicker that shows up in pictures.
  */
-export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes = [], seeds = [], isSign, locate, options = {} }) {
+export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes = [], seeds = [], isSign, locate, render, options = {} }) {
   const DEFAULTS = {
     only: ["signs", "people", "floors", "sky", "flicker"],   // which checks to run
     area: null,              // only the areas whose name contains this (people in them; signs within signMargin of them)
@@ -55,6 +57,9 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     viewpoints: [],          // [[x, y, z], ...]: camera positions to check against the sky domes, besides the scene's cameras
     flickerGap: 0.005,       // m: two surfaces this close, parallel and overlapping, flicker (z-fighting)
     flickerMinArea: 0.0025,  // m²: the least overlap reported (5 x 5 cm)
+    confirmFlicker: false,   // with render(): keep only the flicker that shows in pictures (see confirmFlicker below)
+    confirmMix: 0.05,        // the share of the overlap's pixels that must show the "wrong" surface to count as flicker
+    confirmDistances: [3, 15, 60],   // m: how far back the confirming pictures are taken from
   };
   const O = { ...DEFAULTS, ...options };
   if (typeof O.only === "string") O.only = O.only.split(",");
@@ -165,7 +170,7 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
   });
   stats.triangles = nT; stats.gatherSeconds = +((now() - t0) / 1000).toFixed(1);
 
-  // what an object is, for the report: its name (or its parents'), material and colour
+  // what an object is, for the report: its name (or its parents'), material and color
   const describe = (owner) => {
     const { o, inst, glass } = owners[owner];
     let name = ""; for (let p = o; p && !name; p = p.parent) name = p.name;
@@ -543,6 +548,32 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
       if (A.side && B.side && A.side === -B.side && !A.thin && !B.thin) return true;
       return [A, B].some((X) => X.side && !X.thin && X.side * n.y > 0.7);
     };
+    // confirmFlicker: render the spot from the issue's camera and from 1 cm off it, each four ways: as it is, with only
+    // the first object, with only the second, and with neither. The overlap is where each object alone shows something
+    // other than the background and the two differ. Each of its pixels in the real picture is closer to one object's
+    // color or the other's; a stable pair shows (nearly) only one, a fighting pair a mix, in stripes or specks
+    const confirmFlicker = (a, b, cm) => {
+      const diff = (P, Q, q) => Math.abs(P[q] - Q[q]) + Math.abs(P[q + 1] - Q[q + 1]) + Math.abs(P[q + 2] - Q[q + 2]);
+      const look = (from) => {
+        const shot = () => render(from, cm.to).data;
+        const va = a.visible, vb = b.visible;
+        const full = shot(); b.visible = false; const onlyA = shot(); a.visible = false; const none = shot(); b.visible = vb; const onlyB = shot(); a.visible = va;
+        let n = 0, toA = 0;
+        for (let q = 0; q < full.length; q += 4) {
+          if (diff(onlyA, none, q) < 24 || diff(onlyB, none, q) < 24 || diff(onlyA, onlyB, q) < 24) continue;
+          n++; if (diff(full, onlyA, q) < diff(full, onlyB, q)) toA++;
+        }
+        return { n, mixed: n ? Math.min(toA, n - toA) / n : 0 };
+      };
+      // (from the issue's own close-up camera and further back along the same line: flicker shows more with distance)
+      const to = V(cm.to), dir = V(cm.from).sub(to).normalize(), runs = [];
+      for (const dist of O.confirmDistances) {
+        const f = to.clone().addScaledVector(dir, dist);
+        runs.push({ dist, ...look(f) }, { dist, ...look(f.clone().add(new THREE.Vector3(0.01, 0.01, 0.01))) });
+      }
+      const best = runs.filter((r) => r.n >= 20).sort((p, q) => q.mixed - p.mixed)[0] || { n: 0, mixed: 0, dist: null };
+      return { pixels: best.n, mixed: +best.mixed.toFixed(3), from: best.dist, flickers: best.n >= 20 && best.mixed >= O.confirmMix };
+    };
     const pairs = new Map(), seen = new Set();
     const test = (i, k) => {
       if (TO[i] === TO[k] || owners[TO[i]].sign >= 0 || owners[TO[k]].sign >= 0 || !fights(TO[i], TO[k])) return;
@@ -564,14 +595,25 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
       for (let a = 0; a < list.length; a++) for (let b = a + 1; b < all.length; b++) test(list[a], all[b]);
     }
     for (const list of big.values()) for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) test(list[a], list[b]);
+    let tried = 0, kept = 0;
     for (const { area, i, k } of pairs.values()) {
       if (area < O.flickerMinArea) continue;
       const j = i * 9, p = new THREE.Vector3((T[j] + T[j + 3] + T[j + 6]) / 3, (T[j + 1] + T[j + 4] + T[j + 7]) / 3, (T[j + 2] + T[j + 5] + T[j + 8]) / 3);
       const n = new THREE.Vector3(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]), A = chosen.find((Q) => inArea(Q, p));
-      issues.push({ type: "flicker", area: A ? A.name : null, at: where(p), amount: +area.toFixed(3),
+      const issue = { type: "flicker", area: A ? A.name : null, at: where(p), amount: +area.toFixed(3),
         what: `two objects overlap in the same plane (within ${(O.flickerGap * 1000).toFixed(0)} mm) over ${area >= 0.1 ? area.toFixed(2) + " m²" : (area * 1e4).toFixed(0) + " cm²"}: they flicker (z-fighting)`,
-        objects: [describe(TO[i]), describe(TO[k])], cam: lookAt(p, n) });
+        objects: [describe(TO[i]), describe(TO[k])], cam: lookAt(p, n) };
+      if (render && O.confirmFlicker) {
+        tried++;
+        const c = confirmFlicker(owners[TO[i]].o, owners[TO[k]].o, issue.cam);
+        issue.confirm = c;
+        if (!c.flickers) continue;
+        kept++;
+        issue.what += `; seen in pictures from ${c.from} m: ${(c.mixed * 100).toFixed(0)}% of the overlap shows the wrong surface`;
+      }
+      issues.push(issue);
     }
+    if (render && O.confirmFlicker) { stats.flickerTried = tried; stats.flickerConfirmed = kept; }
     stats.flickerPairs = pairs.size;
   }
 

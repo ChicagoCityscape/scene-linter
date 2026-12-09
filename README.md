@@ -55,7 +55,8 @@ scene-lint: 3 issue(s) in 1 s  (triangles 52, ..., curbsSkipped 1, ...)
    - lower: "slab A" MeshStandard #bbbbbb
 ```
 
-The example scene also has a 15 cm curb, which isn't reported (curbs are supposed to be steps).
+The example scene also has a red rug laid 1 mm above the floor, which flickers, and a 15 cm curb, which isn't reported
+(curbs are supposed to be steps).
 
 ## How it works
 
@@ -115,8 +116,18 @@ It skips pairs nobody could see fight: two one-sided faces that never face the s
 together, something standing on a floor (its foot faces down), two surfaces of the same plain color, and anything drawn
 with the usual cures (a polygon offset, no depth test, or a stencil).
 
-This check is new, and on a big scene it still reports a lot of small contacts, like beam ends against a ceiling.
-Sort by size (`amount`, in m²) and start with the big ones.
+On a big scene that still leaves a lot of small contacts, like beam ends against a ceiling. To keep only the flicker
+you'd actually see, add `--confirm-flicker`. For each pair, the tool takes pictures from 3, 15 and 60 m away (flicker
+gets worse with distance), each with one object, the other, both and neither, and checks whether the real picture shows
+a mix of the two surfaces where they overlap. A stable pair shows one surface; a flickering pair shows stripes or
+specks of both. It needs your page's `camera(from, to)` to return the canvas it drew on. It takes a few seconds per
+pair.
+
+| Option | Default |
+|--------|---------|
+| `confirmFlicker` (`--confirm-flicker`) | `false` |
+| `confirmMix` | 0.05 (5% of the overlap showing the wrong surface) |
+| `confirmDistances` | `[3, 15, 60]` m |
 
 | Option | Default |
 |--------|---------|

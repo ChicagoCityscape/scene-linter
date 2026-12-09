@@ -5,7 +5,7 @@
  *   scene-lint [dir | url] [--page index.html] [--hook __sceneLint] [--json] [--shots <dir>] [--only signs,people,floors]
  *              [--area <name>] [--step 0.25] [--min-step 0.01] [--max-step 0.3] [--min-cut 0.03] [--headroom 1.9]
  *              [--curbs 0.15,0.13] [--probe "x,z;x,z"] [--size 1280x720] [--timeout 300] [--config scene-lint.config.json]
- *              [--chrome <path>] [--chrome-args "<flags>"] [--wait-for-chrome]
+ *              [--chrome <path>] [--chrome-args "<flags>"] [--wait-for-chrome] [--confirm-flicker]
  *
  * A directory (default ".") is served over http on 127.0.0.1 and --page opened from it; a URL is opened as is. The page
  * must set a global hook (window.__sceneLint, or --hook) to { THREE, scene, areas?, people?, peopleMeshes?, seeds?,
@@ -26,7 +26,7 @@ const T0 = Date.now(), log = (...a) => console.error(...a);
 const die = (msg) => { console.error(`scene-lint: ${msg}`); process.exit(2); };
 
 /* ---- flags and config ---- */
-const BOOL = new Set(["json", "wait-for-chrome", "help"]), flags = {}, pos = [];
+const BOOL = new Set(["json", "wait-for-chrome", "confirm-flicker", "help"]), flags = {}, pos = [];
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   if (!a.startsWith("--")) { pos.push(a); continue; }
@@ -50,6 +50,8 @@ if (flags.only) opts.only = list(flags.only);
 if (flags.area) opts.area = flags.area;
 if (flags.curbs != null) opts.curbs = list(flags.curbs).map(Number);
 if (flags.probe) opts.probe = flags.probe.split(";").map((p) => p.split(",").map(Number));
+if (flags["confirm-flicker"] || cfg.confirmFlicker) opts.confirmFlicker = true;
+for (const [f, k] of Object.entries({ "flicker-gap": "flickerGap", "flicker-min-area": "flickerMinArea", "confirm-mix": "confirmMix" })) if (flags[f] != null) opts[k] = +flags[f];
 
 /* ---- optional: wait for another headless Chrome to finish (for machines that can only run one at a time) ---- */
 if (flags["wait-for-chrome"] || cfg.waitForChrome) {
@@ -107,7 +109,17 @@ try {
   const result = await page.evaluate((src, opts) => {
     const h = window.__sceneLintResolved, lint = (0, eval)(`(${src})`);
     if (!h || !h.THREE || !h.scene) throw new Error("the hook must give at least { THREE, scene }");
-    return lint({ ...h, options: { ...(h.options || {}), ...opts } });
+    // --confirm-flicker: pictures from the hook's camera(), which must return the canvas it drew on (not a promise)
+    let render = h.render;
+    if (!render && opts.confirmFlicker && typeof h.camera === "function") {
+      const cv = document.createElement("canvas"); cv.width = 320; cv.height = 180; const c2 = cv.getContext("2d", { willReadFrequently: true });
+      render = (from, to) => {
+        const r = h.camera(from, to);
+        if (!r || typeof r.then === "function" || !(r.getContext || r instanceof HTMLCanvasElement)) throw new Error("--confirm-flicker needs camera(from, to) to return its canvas, not a promise");
+        c2.drawImage(r, 0, 0, 320, 180); return c2.getImageData(0, 0, 320, 180);
+      };
+    }
+    return lint({ ...h, render, options: { ...(h.options || {}), ...opts } });
   }, lintScene.toString(), opts);
   const issues = result.issues;
   if (SHOTS) {

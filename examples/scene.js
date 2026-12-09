@@ -3,6 +3,7 @@
  *   - a sign cut through by its post
  *   - two people standing in each other
  *   - a 5 cm step where two floor slabs meet
+ *   - a red rug laid 1 mm above the floor, which flickers (clean: 2 cm above, which doesn't)
  * and one thing that is NOT a defect:
  *   - a 15 cm curb down to a roadway (a default curb height, so it is skipped)
  *
@@ -45,6 +46,10 @@ export function buildScene(THREE, { clean = false } = {}) {
     { position: p1.position.clone(), radius: 0.3, object: p1, name: "person 1" },
     { position: p2.position.clone(), radius: 0.3, object: p2, name: "person 2" },
   ];
+
+  // a red rug on slab A, 1 mm above it (flickers), or 2 cm (clean: a deliberate layer)
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), mat(0xaa2222));
+  rug.name = "rug"; rug.position.set(-7, clean ? 0.02 : 0.001, 3); scene.add(rug);
 
   // the area to check for floor steps (y unbounded), and a point people can stand on
   const areas = [{ name: "plaza", min: [-19, null, -9], max: [9, null, 9] }];
