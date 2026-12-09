@@ -43,7 +43,7 @@ CHROME="/path/to/chrome" npm run example   # the CLI on examples/index.html
 `npm run example` prints:
 
 ```
-scene-lint: 3 issue(s) in 1 s  (triangles 52, ..., curbsSkipped 1, ...)
+scene-lint: 4 issue(s) in 1 s  (triangles 54, ..., curbsSkipped 1, ...)
 
 1. SIGN-CUT  plaza  —  2 x 0.5 m sign is cut through by another object (it reaches 5 cm behind and 5 cm in front), 25 cm in from the sign's edge
    at world -5.05, 2.26, 4.99
@@ -53,6 +53,7 @@ scene-lint: 3 issue(s) in 1 s  (triangles 52, ..., curbsSkipped 1, ...)
 3. FLOOR-STEP  plaza  —  step of 5.0 cm (5.0-5.0) between walking surfaces, along 18.25 m (73 samples), x -0.11 to -0.11, z -8.99 to 9.01
    - upper: "slab B" MeshStandard #99aabb
    - lower: "slab A" MeshStandard #bbbbbb
+4. FLICKER  plaza  —  two objects overlap in the same plane (within 5 mm) over 4.00 m²: they flicker (z-fighting)
 ```
 
 The example scene also has a red rug laid 1 mm above the floor, which flickers, and a 15 cm curb, which isn't reported
