@@ -11,6 +11,20 @@ CLI, with headless Chrome) or directly in Node with `three`.
 
 License: [CC0 1.0](LICENSE) (public domain). Use it for anything, no attribution required.
 
+## What it catches
+
+Real defects from the scene it was written for: a proposed train station at Chicago Ave and Halsted St in
+[a three.js cab-ride film](https://tunnel.stevevance.net/cabride/) of a regional rail tunnel in Chicago. Each was first
+spotted by eye in a rendered video, then fixed. The linter now finds this kind of problem before a render.
+
+| | Before | After |
+|---|---|---|
+| **Sign text hidden by a structure.** The sign hung 7 cm past one of its two posts, so the post hid the last letter, "d". The sign is now centered between its posts. | ![The sign reads "Chicago/Halstec": a post hides the final d](docs/images/sign-before.jpg) | ![The same sign, centered between its posts, reads "Chicago/Halsted"](docs/images/sign-after.jpg) |
+| **A step between walking surfaces.** The station's floor followed the track's 1.4° sideways tilt, so where it met the sidewalk it stood 10 cm above it at one end and 12 cm below it at the other. The floor is now level and flush. | ![A visible lip and sloping edge where the paved floor meets the sidewalk](docs/images/floor-step-before.jpg) | ![The paved floor meets the sidewalk flush, with no edge](docs/images/floor-step-after.jpg) |
+| **People colliding.** Two waiting passengers (left, in black) were placed inside each other. People are now placed at least the sum of their radii apart. | ![Two passengers on the platform merged into one figure](docs/images/people-before.jpg) | ![Passengers on the platform standing well apart](docs/images/people-after.jpg) |
+
+The "before" images are frames from the rendered videos; the "after" images are stills of the fixed scene.
+
 ## Quick start
 
 ```sh
