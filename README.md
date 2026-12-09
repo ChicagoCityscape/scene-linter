@@ -140,6 +140,27 @@ It doesn't need WebGL, only `three` and your scene, so it runs in Node too. See 
 
 ## Command line
 
+The command line tool checks a scene that your web page builds. Using it takes two steps.
+
+**1. Hand your scene to the tool.** Add this line to your page, right after your code finishes building the scene:
+
+```js
+window.__sceneLint = { THREE, scene };
+```
+
+`THREE` is the three.js module your page already imports, and `scene` is your `THREE.Scene`. (The tool waits for this
+line, so it doesn't check a half-built scene.)
+
+**2. Run the tool on the folder your page is in** (or on its URL), from this repo:
+
+```sh
+node bin/scene-lint.mjs ./my-site --page index.html
+```
+
+It opens the page in headless Chrome, checks the scene, and prints a report like the one in the quick start.
+
+### All the options
+
 ```
 scene-linter [dir | url] [--page index.html] [--hook __sceneLint] [--json] [--shots <dir>]
            [--only signs,people,floors] [--area <name>] [--step 0.25] [--min-step 0.01] [--max-step 0.3]
@@ -163,9 +184,13 @@ Settings can also go in `scene-lint.config.json`:
 { "target": "public", "page": "viewer.html", "options": { "curbs": [0.13, 0.15], "headroom": 2.1 } }
 ```
 
-### Connecting your page
 
-Your page sets a global, `window.__sceneLint`, once the scene has finished loading:
+### Telling the tool more about your scene
+
+Step 1 is enough to check every sign. To check floors, tell the tool which `areas` to look at (boxes around your
+platforms, plazas and so on). To check people, list them in `people`. To save a picture of each problem (`--shots`),
+give it a `camera` function. They all go in the same object, and they're the same settings as `lintScene` in the API
+section:
 
 ```js
 window.__sceneLint = {
