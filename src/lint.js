@@ -31,7 +31,7 @@
  */
 export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes = [], seeds = [], isSign, locate, options = {} }) {
   const DEFAULTS = {
-    only: ["signs", "people", "floors"],   // which checks to run
+    only: ["signs", "people", "floors", "sky"],   // which checks to run
     area: null,              // only the areas whose name contains this (people in them; signs within signMargin of them)
     signMargin: 50,          // m: with `area`, the signs this far around the chosen areas
     step: 0.25,              // m: the floors check's grid spacing
@@ -50,6 +50,9 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     floorGap: 0.03,          // m: how far feet may be from the floor (above or below)
     maxColumns: 4e6,         // the most floor columns per area (a bigger area is skipped, with a note in stats)
     probe: null,             // [[x, z], ...]: list the surfaces found at those points in stats.probe
+    domeMin: 500,            // m: a BackSide mesh this big or bigger is a sky dome
+    domeOffCenter: 0.25,     // a camera further than this share of a dome's radius from its axis is reported
+    viewpoints: [],          // [[x, y, z], ...]: camera positions to check against the sky domes, besides the scene's cameras
   };
   const O = { ...DEFAULTS, ...options };
   if (typeof O.only === "string") O.only = O.only.split(",");
@@ -483,5 +486,28 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     if (skipped.length) stats.floorsSkipped = skipped;
   }
   stats.checkSeconds = +((now() - t0) / 1000).toFixed(1);
+  /* ======== 4. sky: every camera near the middle of each sky dome ======== */
+  // A sky dome is meant to move with the camera. Left behind, the camera sees its far side from near the edge or from
+  // outside it: a band or seam across the sky.
+  if (want("sky")) {
+    const cams = [], domes = [];
+    scene.traverse((o) => { if (o.isCamera) cams.push(o.getWorldPosition(new THREE.Vector3())); });
+    for (const v of O.viewpoints || []) cams.push(V(v));
+    scene.traverseVisible((o) => {
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (!o.isMesh || !m || m.side !== THREE.BackSide || !o.geometry) return;
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      const sp = o.geometry.boundingSphere.clone().applyMatrix4(o.matrixWorld);
+      if (sp.radius >= O.domeMin) domes.push({ o, sp });
+    });
+    for (const { o, sp } of domes) for (const c of cams) {
+      const off = Math.hypot(c.x - sp.center.x, c.z - sp.center.z);   // (how far off its vertical axis: domes are often sunk)
+      if (off <= sp.radius * O.domeOffCenter) continue;
+      issues.push({ type: "sky-off-center", area: null, at: where(c), amount: +off.toFixed(1),
+        what: `a camera is ${off.toFixed(0)} m from the middle of a ${sp.radius.toFixed(0)} m sky dome${off > sp.radius ? " (outside it)" : ""}; keep the dome centered on the camera`,
+        objects: [`${o.name ? `"${o.name}" ` : ""}${(Array.isArray(o.material) ? o.material[0] : o.material).type.replace("Material", "")} sky dome`], cam: cam(c, c.clone().add(new THREE.Vector3(sp.center.x - c.x, 0, sp.center.z - c.z).setLength(100))) });
+    }
+    stats.skyDomes = domes.length;
+  }
   return { issues, stats };
 }

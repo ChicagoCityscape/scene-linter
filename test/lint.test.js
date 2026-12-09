@@ -50,3 +50,16 @@ test("people without meshes use their radius; one sunk in the floor and one in a
   ], options: { only: ["people"] } });
   assert.deepEqual(issues.map((is) => `${is.type} ${is.what.split(" (")[0]}`).sort(), ["person-in-structure by the wall", "person-off-floor sunk"]);
 });
+
+test("a camera far from the middle of a sky dome is reported; one in the middle is not", () => {
+  const { scene, ...rest } = buildScene(THREE, { clean: true });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(7000, 24, 12), new THREE.MeshBasicMaterial({ side: THREE.BackSide }));
+  dome.name = "sky"; scene.add(dome);
+  const cam = new THREE.PerspectiveCamera(); scene.add(cam);
+  cam.position.set(100, 10, -50);
+  assert.deepEqual(lintScene({ THREE, scene, ...rest }).issues, []);
+  cam.position.set(9000, 10, 9000);                                // the dome left behind: the camera is outside it
+  const { issues } = lintScene({ THREE, scene, ...rest });
+  assert.deepEqual(issues.map((is) => is.type), ["sky-off-center"]);
+  assert.match(issues[0].what, /outside it/);
+});

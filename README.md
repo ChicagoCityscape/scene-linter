@@ -9,6 +9,7 @@ scene-linter checks a three.js scene for:
 - **Signs** cut into or hidden by a structure (a post through the sign, a beam in front of it)
 - **People** standing in each other, in a wall, or floating above the floor
 - **Floors** with small steps where two surfaces should be level
+- **The sky**: a sky dome left behind when the camera moves, which shows up as a pale band or seam across the sky
 
 It only reads the scene's geometry, so it doesn't need to render anything. It runs in a browser page (through the
 command line tool, with headless Chrome) or straight in Node.
@@ -102,6 +103,21 @@ narrow ledges, and curbs.
 | `instancedStairs` | `true` |
 | `stairRepeat` | 0.6 m |
 | `maxColumns` | 4,000,000 per area (a bigger area is skipped and listed in `stats.floorsSkipped`) |
+
+### The sky
+
+Many scenes draw the sky as a big sphere that's supposed to follow the camera. If some code path forgets to move it,
+the camera ends up near the sphere's edge, or outside it, and you see a streak across the sky. (Mine did exactly that:
+the camera I used for stills never moved the sphere, so it sat 14 km from the middle of a 7 km sky.)
+
+The script finds every large inside-out mesh (`side: THREE.BackSide`, at least `domeMin` across) and reports any camera
+in the scene, or any point in `viewpoints`, that's more than a quarter of the dome's radius from its middle.
+
+| Option | Default |
+|--------|---------|
+| `domeMin` | 500 m |
+| `domeOffCenter` | 0.25 |
+| `viewpoints` | `[]` |
 
 ## API
 
