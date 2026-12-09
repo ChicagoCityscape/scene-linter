@@ -63,3 +63,18 @@ test("a camera far from the middle of a sky dome is reported; one in the middle 
   assert.deepEqual(issues.map((is) => is.type), ["sky-off-center"]);
   assert.match(issues[0].what, /outside it/);
 });
+
+test("two overlapping surfaces in the same plane flicker; one 2 cm above the other does not; same-color ones are skipped", () => {
+  const { scene, ...rest } = buildScene(THREE, { clean: true });
+  const tile = (name, y, x) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: / B$/.test(name) ? 0x224488 : 0x884422 })); m.name = name; m.position.set(x, y, 3); scene.add(m); };
+  tile("mat A", 0.5, -4); tile("mat B", 0.501, -3.6);             // 1 mm apart, overlapping by 0.6 x 1 m
+  tile("rug A", 0.5, 4); tile("rug B", 0.52, 4.4);                // 2 cm apart: a deliberate layer
+  const { issues } = lintScene({ THREE, scene, ...rest, options: { only: ["flicker"] } });
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].type, "flicker");
+  assert.ok(Math.abs(issues[0].amount - 0.6) < 0.01, `overlap ${issues[0].amount}`);
+  assert.ok(issues[0].objects.some((o) => /"mat A"/.test(o)) && issues[0].objects.some((o) => /"mat B"/.test(o)));
+  const same = (name, x) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x777777 })); m.name = name; m.position.set(x, 0.6, -3); scene.add(m); };
+  same("grey A", 0); same("grey B", 0.4);                         // the same plain colour: nobody could see them fight
+  assert.equal(lintScene({ THREE, scene, ...rest, options: { only: ["flicker"] } }).issues.length, 1);
+});

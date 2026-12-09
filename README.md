@@ -10,6 +10,7 @@ scene-linter checks a three.js scene for:
 - **People** standing in each other, in a wall, or floating above the floor
 - **Floors** with small steps where two surfaces should be level
 - **The sky**: a sky dome left behind when the camera moves, which shows up as a pale band or seam across the sky
+- **Flicker**: two surfaces in the same spot, which trade places as the camera moves (z-fighting)
 
 It only reads the scene's geometry, so it doesn't need to render anything. It runs in a browser page (through the
 command line tool, with headless Chrome) or straight in Node.
@@ -103,6 +104,24 @@ narrow ledges, and curbs.
 | `instancedStairs` | `true` |
 | `stairRepeat` | 0.6 m |
 | `maxColumns` | 4,000,000 per area (a bigger area is skipped and listed in `stats.floorsSkipped`) |
+
+### Flicker
+
+When two surfaces sit in the same plane (or within a few millimeters of it) and overlap, the graphics card can't tell
+which one is in front, so they trade places from frame to frame. The script looks for overlapping, parallel triangles
+from two different objects within `flickerGap` of each other.
+
+It skips pairs nobody could see fight: two one-sided faces that never face the same way, two solid objects pressed
+together, something standing on a floor (its foot faces down), two surfaces of the same plain color, and anything drawn
+with the usual cures (a polygon offset, no depth test, or a stencil).
+
+This check is new, and on a big scene it still reports a lot of small contacts, like beam ends against a ceiling.
+Sort by size (`amount`, in m²) and start with the big ones.
+
+| Option | Default |
+|--------|---------|
+| `flickerGap` | 0.005 m |
+| `flickerMinArea` | 0.0025 m² |
 
 ### The sky
 

@@ -31,7 +31,7 @@
  */
 export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes = [], seeds = [], isSign, locate, options = {} }) {
   const DEFAULTS = {
-    only: ["signs", "people", "floors", "sky"],   // which checks to run
+    only: ["signs", "people", "floors", "sky", "flicker"],   // which checks to run
     area: null,              // only the areas whose name contains this (people in them; signs within signMargin of them)
     signMargin: 50,          // m: with `area`, the signs this far around the chosen areas
     step: 0.25,              // m: the floors check's grid spacing
@@ -53,6 +53,8 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     domeMin: 500,            // m: a BackSide mesh this big or bigger is a sky dome
     domeOffCenter: 0.25,     // a camera further than this share of a dome's radius from its axis is reported
     viewpoints: [],          // [[x, y, z], ...]: camera positions to check against the sky domes, besides the scene's cameras
+    flickerGap: 0.005,       // m: two surfaces this close, parallel and overlapping, flicker (z-fighting)
+    flickerMinArea: 0.0025,  // m²: the least overlap reported (5 x 5 cm)
   };
   const O = { ...DEFAULTS, ...options };
   if (typeof O.only === "string") O.only = O.only.split(",");
@@ -486,6 +488,93 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     if (skipped.length) stats.floorsSkipped = skipped;
   }
   stats.checkSeconds = +((now() - t0) / 1000).toFixed(1);
+  /* ======== 5. flicker: overlapping surfaces of two objects in the same plane (z-fighting) ======== */
+  // Two triangles from different objects, parallel, all three corners of one within
+  // flickerGap of the other's plane, overlapping by at least flickerMinArea. The depth buffer can't tell which is in
+  // front, so they trade places as the camera moves. Not reported: two one-sided faces never seen from the same side,
+  // two solids pressed face to face, a solid standing on
+  // a surface (a post's foot on a floor), the usual cures (polygon offset, no depth test, a stencil), and two of the same plain color.
+  // Signs are left to the signs check (sign-flush).
+  if (want("flicker")) {
+    const N = new Float64Array(nT * 3), D = new Float64Array(nT);
+    for (let i = 0; i < nT; i++) { const n = triNormal(i), j = i * 9; N[i * 3] = n[0]; N[i * 3 + 1] = n[1]; N[i * 3 + 2] = n[2]; D[i] = n[0] * T[j] + n[1] * T[j + 1] + n[2] * T[j + 2]; }
+    // the area where triangles i and k overlap, both projected onto i's plane (convex clipping)
+    const overlap = (i, k) => {
+      const nx = N[i * 3], ny = N[i * 3 + 1], nz = N[i * 3 + 2], ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+      const [u, w] = ax >= ay && ax >= az ? [1, 2] : ay >= az ? [0, 2] : [0, 1], scale = 1 / Math.max(ax, ay, az);   // drop the dominant axis
+      const tri = (t) => { const j = t * 9; let p = [[T[j + u], T[j + w]], [T[j + 3 + u], T[j + 3 + w]], [T[j + 6 + u], T[j + 6 + w]]];
+        const a2 = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]); return a2 < 0 ? p.reverse() : p; };
+      let poly = tri(k); const clip = tri(i);
+      for (let e = 0; e < 3 && poly.length; e++) {
+        const [px, py] = clip[e], [qx, qy] = clip[(e + 1) % 3], side = (x, y) => (qx - px) * (y - py) - (qy - py) * (x - px), out = [];
+        for (let m = 0; m < poly.length; m++) {
+          const A = poly[m], B = poly[(m + 1) % poly.length], sa = side(...A), sb = side(...B);
+          if (sa >= 0) out.push(A);
+          if ((sa >= 0) !== (sb >= 0)) { const t = sa / (sa - sb); out.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]); }
+        }
+        poly = out;
+      }
+      let a = 0; for (let m = 0; m < poly.length; m++) { const A = poly[m], B = poly[(m + 1) % poly.length]; a += A[0] * B[1] - B[0] * A[1]; }
+      return Math.abs(a) / 2 * scale;
+    };
+    // whether two objects' surfaces could visibly fight: not when either is drawn with a polygon offset, without a depth
+    // test, or through a stencil (the usual cures), nor when both are the same plain color (a fight nobody can see)
+    const matOf = (w) => { const o = owners[w].o; return Array.isArray(o.material) ? o.material[0] : o.material; };
+    const cured = (m) => m.polygonOffset || m.depthTest === false || m.stencilWrite || (m.stencilFunc != null && m.stencilFunc !== THREE.AlwaysStencilFunc);
+    const fights = (a, b) => { const A = matOf(a), B = matOf(b);
+      if (cured(A) || cured(B)) return false;
+      return !(A.color && B.color && !A.map && !B.map && !A.vertexColors && !B.vertexColors && A.color.getHex() === B.color.getHex()); };
+    // which side of a plane an object's bulk lies on: +1 or -1 (it rests against the plane from that side), 0 (it crosses
+    // it, or it's too big or instanced to say), and whether it's thin (a plane or a decal, under 2 cm through)
+    const bulkCache = new Map();
+    const bulk = (w, n, D) => {
+      const { o, inst } = owners[w]; if (inst) return { side: 0, thin: false };
+      let bb = bulkCache.get(w); if (!bb) { bb = new THREE.Box3().setFromObject(o); bulkCache.set(w, bb); }
+      if (bb.getSize(new THREE.Vector3()).length() > 60) return { side: 0, thin: false };
+      let lo = Infinity, hi = -Infinity;
+      for (let c = 0; c < 8; c++) { const x = c & 1 ? bb.max.x : bb.min.x, y = c & 2 ? bb.max.y : bb.min.y, z = c & 4 ? bb.max.z : bb.min.z, d = n.x * x + n.y * y + n.z * z - D; lo = Math.min(lo, d); hi = Math.max(hi, d); }
+      const g = 2 * O.flickerGap;
+      return { side: lo > -g ? 1 : hi < g ? -1 : 0, thin: hi - lo < 0.02 };
+    };
+    // hidden: two solids pressed face to face (each one's bulk on its own side), or a solid standing on a surface (its foot
+    // faces down, and nobody looks from underneath)
+    const hidden = (i, k) => {
+      const n = new THREE.Vector3(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]), A = bulk(TO[i], n, D[i]), B = bulk(TO[k], n, D[i]);
+      if (A.side && B.side && A.side === -B.side && !A.thin && !B.thin) return true;
+      return [A, B].some((X) => X.side && !X.thin && X.side * n.y > 0.7);
+    };
+    const pairs = new Map(), seen = new Set();
+    const test = (i, k) => {
+      if (TO[i] === TO[k] || owners[TO[i]].sign >= 0 || owners[TO[k]].sign >= 0 || !fights(TO[i], TO[k])) return;
+      const dot = N[i * 3] * N[k * 3] + N[i * 3 + 1] * N[k * 3 + 1] + N[i * 3 + 2] * N[k * 3 + 2];
+      if (Math.abs(dot) < 0.999) return;
+      // a one-sided face is seen only from the side it faces: two that are never seen from the same side can't fight
+      const seenFrom = (w, sgn) => { const m = matOf(w); return m.side === THREE.DoubleSide ? 3 : (m.side === THREE.BackSide ? -sgn : sgn) > 0 ? 1 : 2; };
+      if (!(seenFrom(TO[i], 1) & seenFrom(TO[k], Math.sign(dot)))) return;
+      const j = k * 9;
+      for (let c = 0; c < 9; c += 3) if (Math.abs(N[i * 3] * T[j + c] + N[i * 3 + 1] * T[j + c + 1] + N[i * 3 + 2] * T[j + c + 2] - D[i]) > O.flickerGap) return;
+      const key = i < k ? i * nT + k : k * nT + i; if (seen.has(key)) return; seen.add(key);
+      const a = overlap(i, k); if (a < 1e-6 || hidden(i, k)) return;
+      const pk = TO[i] < TO[k] ? `${TO[i]}/${TO[k]}` : `${TO[k]}/${TO[i]}`, cur = pairs.get(pk) || { area: 0, best: 0, i, k };
+      cur.area += a; if (a > cur.best) { cur.best = a; cur.i = i; cur.k = k; } pairs.set(pk, cur);
+    };
+    for (const [key, list] of fine) {
+      const fx = Math.floor(key / 131072) - 65536, fz = key % 131072 - 65536, bigs = big.get(ck(Math.floor(fx / CC), Math.floor(fz / CC))) || [];
+      const all = list.concat(bigs);
+      for (let a = 0; a < list.length; a++) for (let b = a + 1; b < all.length; b++) test(list[a], all[b]);
+    }
+    for (const list of big.values()) for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) test(list[a], list[b]);
+    for (const { area, i, k } of pairs.values()) {
+      if (area < O.flickerMinArea) continue;
+      const j = i * 9, p = new THREE.Vector3((T[j] + T[j + 3] + T[j + 6]) / 3, (T[j + 1] + T[j + 4] + T[j + 7]) / 3, (T[j + 2] + T[j + 5] + T[j + 8]) / 3);
+      const n = new THREE.Vector3(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]), A = chosen.find((Q) => inArea(Q, p));
+      issues.push({ type: "flicker", area: A ? A.name : null, at: where(p), amount: +area.toFixed(3),
+        what: `two objects overlap in the same plane (within ${(O.flickerGap * 1000).toFixed(0)} mm) over ${area >= 0.1 ? area.toFixed(2) + " m²" : (area * 1e4).toFixed(0) + " cm²"}: they flicker (z-fighting)`,
+        objects: [describe(TO[i]), describe(TO[k])], cam: lookAt(p, n) });
+    }
+    stats.flickerPairs = pairs.size;
+  }
+
   /* ======== 4. sky: every camera near the middle of each sky dome ======== */
   // A sky dome is meant to move with the camera. Left behind, the camera sees its far side from near the edge or from
   // outside it: a band or seam across the sky.
