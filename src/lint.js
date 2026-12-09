@@ -555,7 +555,7 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     const confirmFlicker = (a, b, cm) => {
       const diff = (P, Q, q) => Math.abs(P[q] - Q[q]) + Math.abs(P[q + 1] - Q[q + 1]) + Math.abs(P[q + 2] - Q[q + 2]);
       const look = (from) => {
-        const shot = () => render(from, cm.to).data;
+        const shot = () => render(from.toArray(), to.toArray()).data;
         const va = a.visible, vb = b.visible;
         const full = shot(); b.visible = false; const onlyA = shot(); a.visible = false; const none = shot(); b.visible = vb; const onlyB = shot(); a.visible = va;
         let n = 0, toA = 0;
