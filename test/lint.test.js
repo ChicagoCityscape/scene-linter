@@ -78,3 +78,17 @@ test("two overlapping surfaces in the same plane flicker; one 2 cm above the oth
   same("grey A", 0); same("grey B", 0.4);                         // the same plain colour: nobody could see them fight
   assert.equal(lintScene({ THREE, scene, ...rest, options: { only: ["flicker"] } }).issues.length, 1);
 });
+
+test("an area a model declares on itself (userData.lintArea) is checked, with points in the model's own frame", () => {
+  const { scene, areas, people, seeds } = buildScene(THREE);
+  const model = new THREE.Group(); model.position.set(50, 0, 20);
+  for (const o of [...scene.children]) model.add(o);
+  scene.add(model);
+  model.userData.lintArea = { name: "plaza", min: areas[0].min, max: areas[0].max, seeds };
+  const moved = people.map((P) => ({ ...P, position: P.position.clone().add(model.position) }));
+  const { issues } = lintScene({ THREE, scene, people: moved });
+  assert.deepEqual(issues.map((is) => is.type).sort(), ["flicker", "floor-step", "people-overlap", "sign-cut"]);
+  const step = issues.find((is) => is.type === "floor-step");
+  assert.equal(step.area, "plaza");
+  assert.ok(Math.abs(step.at.x - 50) < 0.2 && Math.abs(step.at.local[0]) < 0.2, `step at x ${step.at.x}, local ${step.at.local}`);
+});

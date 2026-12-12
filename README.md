@@ -171,6 +171,18 @@ const { issues, stats } = lintScene({
 Areas are boxes in world coordinates (`{ name, min, max }`, or a named `THREE.Box3`). Every option and its default is
 at the top of `src/lint.js`.
 
+A model can also declare its own area, so you don't have to pass it in. Set `userData.lintArea` on any object in the
+scene, in that object's own frame:
+
+```js
+station.userData.lintArea = { name: "Division/Orleans", min: [-45, -1, -150], max: [40, 20, 14],
+  seeds: [[-1.5, 0.15, -9.5]], people: [{ position: [-6.5, 0.15, -8.0], radius: 0.3, kind: "standing" }] };
+```
+
+It's checked like an area you passed in, wherever the model is placed (moved or scaled, not turned). Its people join
+`people`, grouped under the area's name, and its issues' `at` also gives `local`: the point in the model's own frame,
+which is easier to find in the model's code than a world position.
+
 Each issue looks like this:
 
 ```js

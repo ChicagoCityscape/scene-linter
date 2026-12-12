@@ -25,6 +25,10 @@
  *           each a w x h rectangle centred on its origin and facing its local +z (a two-sided sign: two planes back
  *           to back, or apart either side of a box)
  *   locate  (Vector3) -> { name: number, ... }: positions in the project's own coordinates, added to each issue's `at`
+ *   A model can also declare its own area: any object in the scene with userData.lintArea = { name, min: [x,y,z],
+ *           max: [x,y,z], seeds?: [[x,y,z]], people?: [{ position: [x,y,z], radius?, kind? }] }, all in that object's own
+ *           frame (it may be moved or scaled, not turned). It is checked like an area passed in; its people join `people`
+ *           (their group the area's name), and its issues' `at` also gives `local`, the point in that object's frame.
  *   options see DEFAULTS below
  *
  * Each issue: { type, area, at: { x, y, z, ...locate }, amount, what, objects: [descriptions], cam: { from, to } }.
@@ -71,15 +75,25 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
   const V = (p, d = 0) => p == null ? null : p.isVector3 ? p.clone() : Array.isArray(p) ? new THREE.Vector3(num(p[0], d), num(p[1], d), num(p[2], d)) : new THREE.Vector3(num(p.x, d), num(p.y, d), num(p.z, d));
 
   /* ---- inputs ---- */
-  const AREAS = areas.map((A, ai) => {
+  // areas the scene's own models declare (userData.lintArea, in the object's frame), added to those passed in
+  const declared = [], declaredPeople = [];
+  scene.traverse((o) => {
+    const D = o.userData && o.userData.lintArea; if (!D) return;
+    const P = (q) => V(q).applyMatrix4(o.matrixWorld), lo = P(D.min), hi = P(D.max);
+    const y = (q, k, d) => (q == null || q[1] == null ? d : k);   // a null y stays unbounded
+    declared.push({ name: D.name, min: [Math.min(lo.x, hi.x), y(D.min, Math.min(lo.y, hi.y), null), Math.min(lo.z, hi.z)],
+      max: [Math.max(lo.x, hi.x), y(D.max, Math.max(lo.y, hi.y), null), Math.max(lo.z, hi.z)], seeds: (D.seeds || []).map(P), inv: o.matrixWorld.clone().invert() });
+    for (const q of D.people || []) declaredPeople.push({ position: P(q.position), radius: q.radius, name: q.kind, group: D.name });
+  });
+  const AREAS = [...areas, ...declared].map((A, ai) => {
     const b = A.isBox3 ? A : A.box || A;
-    return { name: A.name || b.name || `area ${ai + 1}`, min: V(b.min, -Infinity), max: V(b.max, Infinity), seeds: (A.seeds || []).map((p) => V(p)) };
+    return { name: A.name || b.name || `area ${ai + 1}`, min: V(b.min, -Infinity), max: V(b.max, Infinity), seeds: (A.seeds || []).map((p) => V(p)), inv: A.inv || null };
   });
   const inArea = (A, p, m = 0) => p.x >= A.min.x - m && p.x <= A.max.x + m && p.z >= A.min.z - m && p.z <= A.max.z + m;
   const match = (A) => !O.area || A.name.toLowerCase().includes(String(O.area).toLowerCase());
   const areaOf = (p) => AREAS.find((A) => inArea(A, p) && p.y >= A.min.y - 3 && p.y <= A.max.y + 3) || null;
   const chosen = AREAS.filter(match);
-  const PEOPLE = people.map((P, k) => {
+  const PEOPLE = [...people, ...declaredPeople].map((P, k) => {
     const pos = P.position ? V(P.position) : P.object ? P.object.getWorldPosition(new THREE.Vector3()) : null;
     return { k, pos, r: P.radius ?? O.personRadius, object: P.object || null, group: P.group, name: P.name || P.kind || "person" };
   }).filter((P) => P.pos);
@@ -91,7 +105,8 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
   /* ---- reporting positions ---- */
   const r2 = (v) => +v.toFixed(2);
   const where = (p) => {
-    const out = { x: r2(p.x), y: +p.y.toFixed(3), z: r2(p.z) };
+    const out = { x: r2(p.x), y: +p.y.toFixed(3), z: r2(p.z) }, A = areaOf(p);
+    if (A && A.inv) out.local = p.clone().applyMatrix4(A.inv).toArray().map(r2);   // (in a declared area: its own frame)
     if (locate) { const q = locate(p.clone()) || {}; for (const k in q) out[k] = typeof q[k] === "number" ? r2(q[k]) : q[k]; }
     return out;
   };
