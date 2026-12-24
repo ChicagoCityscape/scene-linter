@@ -233,7 +233,7 @@ prints a report. A few flags worth knowing:
 
 - `--json` prints the issues as JSON.
 - `--shots dir` saves a picture of each issue (your page needs a `camera` function for this).
-- `--wait-for-chrome` waits for any other headless Chrome to finish first, for computers without much memory.
+- `--wait-for-chrome` waits while another headless Chrome is busy, for computers without much memory. An idle one is ignored.
 
 It exits with 1 when it finds something, 0 when the scene is clean, and 2 on an error.
 

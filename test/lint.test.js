@@ -92,3 +92,17 @@ test("an area a model declares on itself (userData.lintArea) is checked, with po
   assert.equal(step.area, "plaza");
   assert.ok(Math.abs(step.at.x - 50) < 0.2 && Math.abs(step.at.local[0]) < 0.2, `step at x ${step.at.x}, local ${step.at.local}`);
 });
+
+test("small surfaces against a big one: found wherever they are on it, also just outside the checked area", () => {
+  const scene = new THREE.Scene();
+  const flat = (name, w, d, x, y, z, color) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color })); m.name = name; m.position.set(x, y, z); scene.add(m); };
+  flat("ground", 300, 300, 0, 0, 0, 0x778877);
+  flat("near", 1, 1, 40.3, 0.001, -17.7, 0xaa3333);               // 1 mm above the ground: flickers
+  flat("edge", 12, 1, 100, 0.001, 0, 0x3333aa);                   // reaches from the area's last 32 m cell into the next
+  flat("clear", 1, 1, -40, 0.05, 25, 0x33aa33);                   // 5 cm above: fine
+  const { issues, stats } = lintScene({ THREE, scene, areas: [{ name: "field", min: [-60, -1, -60], max: [90, 3, 60] }], options: { only: ["flicker"] } });
+  const found = Object.fromEntries(issues.map((is) => [is.objects.join().match(/"(near|edge|clear)"/)?.[1], is.amount]));
+  assert.deepEqual(Object.keys(found).sort(), ["edge", "near"]);
+  assert.ok(Math.abs(found.near - 1) < 0.01 && Math.abs(found.edge - 12) < 0.05, JSON.stringify(found));
+  assert.ok(stats.flickerSeconds >= 0 && stats.checkSeconds >= stats.gatherSeconds);
+});

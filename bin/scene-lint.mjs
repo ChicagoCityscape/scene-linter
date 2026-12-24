@@ -55,11 +55,18 @@ for (const [f, k] of Object.entries({ "flicker-gap": "flickerGap", "flicker-min-
 
 /* ---- optional: wait for another headless Chrome to finish (for machines that can only run one at a time) ---- */
 if (flags["wait-for-chrome"] || cfg.waitForChrome) {
-  const other = () => { try { return execFileSync("pgrep", ["-f", "--headless"]).toString().trim(); } catch { return ""; } };
-  for (let waited = 0; other(); waited += 30) {
-    if (waited >= 1200) die("another headless Chrome has been running for 20 min; giving up");
-    log(`scene-lint: another headless Chrome is running; waiting (${waited} s so far)`);
-    await new Promise((r) => setTimeout(r, 30000));
+  // (one that's busy: 10% of a core or more with its child processes; one left open and idle isn't worth waiting for)
+  const other = () => {
+    try {
+      const all = execFileSync("ps", ["-axo", "pid=,ppid=,%cpu=,command="], { maxBuffer: 1 << 26 }).toString().trim().split("\n").map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+([\d.,]+)\s+(.*)$/)).filter(Boolean);
+      const heads = new Set(all.filter((p) => /chrom/i.test(p[4]) && p[4].includes("--headless")).map((p) => p[1]));
+      return all.reduce((s, p) => s + (heads.has(p[1]) || heads.has(p[2]) ? parseFloat(p[3].replace(",", ".")) : 0), 0) >= 10;
+    } catch { return false; }
+  };
+  for (let waited = 0; other(); waited += 10) {
+    if (waited >= 1200) die("another headless Chrome has been busy for 20 min; giving up");
+    if (waited % 30 === 0) log(`scene-lint: another headless Chrome is busy; waiting (${waited} s so far)`);
+    await new Promise((r) => setTimeout(r, 10000));
   }
 }
 

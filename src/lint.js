@@ -138,6 +138,8 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
   const owners = [];
   const signOf = new Map(); signs.forEach((s, i) => { s.g.traverse((o) => signOf.set(o, i)); for (const f of s.faces) signOf.set(f, i); });
   let T = new Float64Array(9 * 65536), TO = new Int32Array(65536), nT = 0;
+  const rim = new Map(), RIM = new Set();   // (and the big ones in the cells just outside, for the small triangles that stick out of the edge)
+  for (const k of interest) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const q = k + a * 8192 + b; if (!interest.has(q)) RIM.add(q); }
   const fine = new Map(), big = new Map(), fk = (fx, fz) => (fx + 65536) * 131072 + (fz + 65536);
   const push = (m, k, i) => { const a = m.get(k); if (a) a.push(i); else m.set(k, [i]); };
   const skipMat = (mt) => !mt || mt.visible === false || mt.isShadowMaterial || mt.colorWrite === false || mt.blending === THREE.AdditiveBlending
@@ -162,9 +164,9 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
       if (!hit) continue;
       if (nT >= TO.length) { const T2 = new Float64Array(T.length * 2); T2.set(T); T = T2; const O2 = new Int32Array(TO.length * 2); O2.set(TO); TO = O2; }
       const j = nT * 9;
-      for (const [k, vi] of [[0, a], [3, b], [6, c]]) { T[j + k] = W[vi * 3]; T[j + k + 1] = W[vi * 3 + 1]; T[j + k + 2] = W[vi * 3 + 2]; }
+      for (let k = 0; k < 3; k++) { const vi = k === 0 ? a : k === 1 ? b : c; T[j + k * 3] = W[vi * 3]; T[j + k * 3 + 1] = W[vi * 3 + 1]; T[j + k * 3 + 2] = W[vi * 3 + 2]; }
       TO[nT] = owner;
-      if (x1 - x0 > 16 || z1 - z0 > 16) { for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) { const k = ck(cx, cz); if (interest.has(k)) push(big, k, nT); } }
+      if (x1 - x0 > 16 || z1 - z0 > 16) { for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) { const k = ck(cx, cz); if (interest.has(k)) push(big, k, nT); else if (RIM.has(k)) push(rim, k, nT); } }
       else for (let fx = Math.floor(x0); fx <= Math.floor(x1); fx++) for (let fz = Math.floor(z0); fz <= Math.floor(z1); fz++) push(fine, fk(fx, fz), nT);
       nT++;
     }
@@ -193,14 +195,54 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     const tex = mt.map?.image?.src ? " " + mt.map.image.src.split("/").pop().slice(0, 40) : mt.map ? " textured" : "";
     return `${name ? `"${name}" ` : ""}${mt.type.replace("Material", "")} ${col}${tex}${inst ? " (instanced)" : ""}${glass ? " (see-through)" : ""}`;
   };
+  const NONE = [];
   // the triangles whose cells touch a box (x0..x1, z0..z1), each once
   const stamp = new Int32Array(nT); let stampN = 0;
   const near = (x0, z0, x1, z1) => {
     stampN++; const out = [];
     const add = (a) => { if (a) for (const i of a) if (stamp[i] !== stampN) { stamp[i] = stampN; out.push(i); } };
     for (let fx = Math.floor(x0); fx <= Math.floor(x1); fx++) for (let fz = Math.floor(z0); fz <= Math.floor(z1); fz++) add(fine.get(fk(fx, fz)));
-    for (let cx = Math.floor(x0 / CC); cx <= Math.floor(x1 / CC); cx++) for (let cz = Math.floor(z0 / CC); cz <= Math.floor(z1 / CC); cz++) add(big.get(ck(cx, cz)));
+    // (of the big ones in those cells, only those whose own bounds come within 4 m of the box)
+    const X0 = x0 - 4, X1 = x1 + 4, Z0 = z0 - 4, Z1 = z1 + 4;
+    for (let cx = Math.floor(x0 / CC); cx <= Math.floor(x1 / CC); cx++) for (let cz = Math.floor(z0 / CC); cz <= Math.floor(z1 / CC); cz++) for (const i of big.get(ck(cx, cz)) || NONE) {
+      if (stamp[i] === stampN) continue; stamp[i] = stampN;
+      const j = i * 9;
+      if (Math.max(T[j], T[j + 3], T[j + 6]) >= X0 && Math.min(T[j], T[j + 3], T[j + 6]) <= X1 && Math.max(T[j + 2], T[j + 5], T[j + 8]) >= Z0 && Math.min(T[j + 2], T[j + 5], T[j + 8]) <= Z1) out.push(i);
+    }
     return out;
+  };
+  // the big triangles over one 1 m cell: each 32 m cell's are sorted into its 1 m cells the first time one is asked for,
+  // by the triangle's own outline (not its bounds) with a little to spare, so a floor point or a small triangle isn't
+  // tested against every big triangle within 32 m
+  const bigIn = new Map(), SPARE = Math.max(0.02, 4 * O.flickerGap);
+  const bigAt = (fx, fz) => {
+    const cx = Math.floor(fx / CC), cz = Math.floor(fz / CC), k = ck(cx, cz), list = big.get(k) || rim.get(k); if (!list) return NONE;
+    let cells = bigIn.get(k);
+    if (!cells) {
+      cells = new Array(CC * CC); bigIn.set(k, cells);
+      for (const i of list) {
+        const j = i * 9, X = [T[j], T[j + 3], T[j + 6]], Z = [T[j + 2], T[j + 5], T[j + 8]], h = 0.5 + SPARE;
+        const x0 = Math.max(0, Math.floor(Math.min(...X) - SPARE) - cx * CC), x1 = Math.min(CC - 1, Math.floor(Math.max(...X) + SPARE) - cx * CC);
+        const z0 = Math.max(0, Math.floor(Math.min(...Z) - SPARE) - cz * CC), z1 = Math.min(CC - 1, Math.floor(Math.max(...Z) + SPARE) - cz * CC);
+        for (let a = x0; a <= x1; a++) for (let b = z0; b <= z1; b++) {
+          const mx = cx * CC + a + 0.5, mz = cz * CC + b + 0.5; let apart = false;
+          for (let e = 0; e < 3 && !apart; e++) {             // is one of its edges a line with the whole cell on the far side?
+            const f = (e + 1) % 3, g = (e + 2) % 3, nx = Z[f] - Z[e], nz = X[e] - X[f], s = (X[g] - X[e]) * nx + (Z[g] - Z[e]) * nz;
+            const at = (mx - X[e]) * nx + (mz - Z[e]) * nz, r = h * (Math.abs(nx) + Math.abs(nz));
+            apart = Math.min(0, s) > at + r || Math.max(0, s) < at - r;
+          }
+          if (!apart) (cells[a * CC + b] ||= []).push(i);
+        }
+      }
+    }
+    return cells[(fx - cx * CC) * CC + (fz - cz * CC)] || NONE;
+  };
+  // every triangle over the 1 m cell that a point is in
+  let overKey = NaN, overList = NONE;
+  const over = (x, z) => {
+    const fx = Math.floor(x), fz = Math.floor(z), k = fk(fx, fz);
+    if (k !== overKey) { overKey = k; overList = (fine.get(k) || NONE).concat(bigAt(fx, fz)); }
+    return overList;
   };
   // Moller-Trumbore, both faces: distance along the ray (o, unit dir) to triangle i, or Infinity
   const rayTri = (ox, oy, oz, dx, dy, dz, i) => {
@@ -220,6 +262,10 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], l = Math.hypot(...n) || 1;
     return n.map((c) => c / l);
   };
+  const N = new Float64Array(want("floors") || want("flicker") ? nT * 3 : 0);   // every triangle's normal, for the checks that keep asking
+  for (let i = 0; i < N.length / 3; i++) { const n = triNormal(i); N[i * 3] = n[0]; N[i * 3 + 1] = n[1]; N[i * 3 + 2] = n[2]; }
+  let lapAt = now();
+  const lap = (k) => { const t = now(); stats[k + "Seconds"] = +((t - lapAt) / 1000).toFixed(1); lapAt = t; };
   // first hit along a ray among `cands`, leaving out triangles for which skip(i) is true
   const cast = (o, dir, len, cands, skip) => {
     let best = Infinity, bi = -1;
@@ -309,6 +355,8 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     stats.signs = checked; stats.signsOnWalls = wallSigns;
   }
 
+  lap("signs");
+
   /* ======== 2. people ======== */
   if (want("people")) {
     // each person's own vertices: their object's, and those of the crowd meshes nearest their spot
@@ -317,13 +365,16 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
       if (!m.isMesh || !m.geometry?.attributes?.position) return;
       const A = m.geometry.attributes.position; for (let i = 0; i < A.count; i++) { v.fromBufferAttribute(A, i).applyMatrix4(m.matrixWorld); verts[s].push(v.x, v.y, v.z); }
     }); });
+    // (the spots by 1.6 m cell, each in its own and the eight around it: a vertex looks only at the spots near it)
+    const spotsAt = new Map(), sk = (a, b) => a * 1048576 + b;
+    spots.forEach((o, s) => { const a = Math.floor(o.pos.x / 1.6), b = Math.floor(o.pos.z / 1.6); for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) push(spotsAt, sk(a + i, b + k), s); });
     for (const root of peopleMeshes) root.traverse((m) => {
       if (!m.isMesh || !m.geometry?.attributes?.position) return;
       const A = m.geometry.attributes.position, mw = m.matrixWorld;
       for (let i = 0; i < A.count; i++) {
         v.fromBufferAttribute(A, i).applyMatrix4(mw);
         let bi = -1, bd = 1.6 ** 2;
-        for (let s = 0; s < spots.length; s++) { const q = spots[s].pos, dd = (q.x - v.x) ** 2 + (q.z - v.z) ** 2; if (dd < bd && v.y > q.y - 0.2 && v.y < q.y + 2.3) { bd = dd; bi = s; } }
+        for (const s of spotsAt.get(sk(Math.floor(v.x / 1.6), Math.floor(v.z / 1.6))) || NONE) { const q = spots[s].pos, dd = (q.x - v.x) ** 2 + (q.z - v.z) ** 2; if (dd < bd && v.y > q.y - 0.2 && v.y < q.y + 2.3) { bd = dd; bi = s; } }
         if (bi >= 0) verts[bi].push(v.x, v.y, v.z);
       }
     });
@@ -353,18 +404,21 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     }
     // in a structure: rays from the body's centre at three heights in 12 directions, each as long as the body reaches that
     // way (its own vertices in a 30-degree sector; its radius without vertices); off the floor: the floor straight below
-    const BANDS = [[0.25, 0.6], [0.6, 1.2], [1.2, 1.9]];
+    const BANDS = [[0.25, 0.6], [0.6, 1.2], [1.2, 1.9]], COS15 = Math.cos(Math.PI / 12);
     spots.forEach((A, s) => {
       const p = A.pos, R = Math.max(1.7, A.r + 0.2), cands = near(p.x - R, p.z - R, p.x + R, p.z + R), Vs = verts[s];
       let worst = null;
-      for (const [y0, y1] of BANDS) for (let k = 0; k < 12; k++) {
+      // how far the body reaches in each band and each 30-degree sector, in one pass over its vertices
+      const REACH = new Float64Array(BANDS.length * 12).fill(Vs.length ? 0 : A.r);
+      for (let i = 0; i < Vs.length; i += 3) {
+        const ry = Vs[i + 1] - p.y, rx = Vs[i] - p.x, rz = Vs[i + 2] - p.z, l = Math.sqrt(rx * rx + rz * rz); if (!(l > 0)) continue;
+        const k = (Math.round(Math.atan2(rz, rx) / (Math.PI / 6)) + 12) % 12, ang = k * Math.PI / 6;
+        if ((rx * Math.cos(ang) + rz * Math.sin(ang)) / l <= COS15) continue;
+        for (let b = 0; b < BANDS.length; b++) if (ry >= BANDS[b][0] && ry <= BANDS[b][1] && l > REACH[b * 12 + k]) REACH[b * 12 + k] = l;
+      }
+      for (const [bi, [y0, y1]] of BANDS.entries()) for (let k = 0; k < 12; k++) {
         const ang = k * Math.PI / 6, dx = Math.cos(ang), dz = Math.sin(ang);
-        let reach = Vs.length ? 0 : A.r;
-        for (let i = 0; i < Vs.length; i += 3) {
-          const ry = Vs[i + 1] - p.y; if (ry < y0 || ry > y1) continue;
-          const rx = Vs[i] - p.x, rz = Vs[i + 2] - p.z, along = rx * dx + rz * dz, l = Math.hypot(rx, rz);
-          if (l > 0 && along / l > Math.cos(Math.PI / 12)) reach = Math.max(reach, l);
-        }
+        const reach = REACH[bi * 12 + k];
         if (reach < 0.05) continue;
         const o = new THREE.Vector3(p.x, p.y + (y0 + y1) / 2, p.z), hit = cast(o, new THREE.Vector3(dx, 0, dz), reach, cands);
         if (hit && reach - hit.t >= O.personGap && (!worst || reach - hit.t > worst.depth)) worst = { depth: reach - hit.t, hit, o, dir: [dx, dz] };
@@ -386,6 +440,8 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     stats.people = spots.length;
   }
 
+  lap("people");
+
   /* ======== 3. floors: small steps between walking surfaces ======== */
   if (want("floors")) {
     const STEP = O.step, CLEAR = O.headroom, MAXSTEP = O.maxStep, MINSTEP = O.minStep, OFF = 0.0137;  // off the models' round numbers
@@ -401,7 +457,7 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
         const x = A.min.x + a * STEP + OFF, z = A.min.z + b * STEP + OFF, id = a * NL + b;
         pos[id * 2] = x; pos[id * 2 + 1] = z;
         const hits = [];
-        for (const i of near(x, z, x, z)) {
+        for (const i of over(x, z)) {
           const j = i * 9;                                  // a vertical ray: the point in the triangle's xz shadow
           const ax = T[j], az = T[j + 2], bx = T[j + 3], bz = T[j + 5], cx = T[j + 6], cz = T[j + 8];
           const den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz); if (Math.abs(den) < 1e-12) continue;
@@ -412,7 +468,7 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
         hits.sort((p, q) => q.y - p.y);                     // top down
         const surf = [];
         for (let k = 0; k < hits.length; k++) {
-          const ny = Math.abs(triNormal(hits[k].i)[1]); if (ny < 0.7) continue;
+          const ny = Math.abs(N[hits[k].i * 3 + 1]); if (ny < 0.7) continue;
           if (k && hits[k - 1].y - hits[k].y < 0.005) continue;   // the same surface twice (two triangles' shared edge, or a double face)
           let room = Infinity; for (let m = k - 1; m >= 0; m--) if (hits[m].y - hits[k].y > 0.005) { room = hits[m].y - hits[k].y; break; }
           if (hits[k].y < A.min.y || hits[k].y > A.max.y) continue;
@@ -422,7 +478,7 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
       }
       cols += ND * NL;
       // the plane of triangle i, at (x, z)
-      const planeY = (i, x, z) => { const j = i * 9, n = triNormal(i); return T[j + 1] - (n[0] * (x - T[j]) + n[2] * (z - T[j + 2])) / n[1]; };
+      const planeY = (i, x, z) => { const j = i * 9; return T[j + 1] - (N[i * 3] * (x - T[j]) + N[i * 3 + 2] * (z - T[j + 2])) / N[i * 3 + 1]; };
       // walkable: reached from the seeds (the area's and the global ones in it, and the people in it; else the topmost
       // surface with headroom at the area's centre), across neighbours no more than maxStep apart
       const inY = (p) => p.y >= A.min.y - 0.5 && p.y <= A.max.y + 0.5;
@@ -507,7 +563,7 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     if (!chosen.length) skipped.push("no areas given");
     if (skipped.length) stats.floorsSkipped = skipped;
   }
-  stats.checkSeconds = +((now() - t0) / 1000).toFixed(1);
+  lap("floors");
   /* ======== 5. flicker: overlapping surfaces of two objects in the same plane (z-fighting) ======== */
   // Two triangles from different objects, parallel, all three corners of one within
   // flickerGap of the other's plane, overlapping by at least flickerMinArea. The depth buffer can't tell which is in
@@ -516,8 +572,8 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
   // a surface (a post's foot on a floor), the usual cures (polygon offset, no depth test, a stencil), and two of the same plain color.
   // Signs are left to the signs check (sign-flush).
   if (want("flicker")) {
-    const N = new Float64Array(nT * 3), D = new Float64Array(nT);
-    for (let i = 0; i < nT; i++) { const n = triNormal(i), j = i * 9; N[i * 3] = n[0]; N[i * 3 + 1] = n[1]; N[i * 3 + 2] = n[2]; D[i] = n[0] * T[j] + n[1] * T[j + 1] + n[2] * T[j + 2]; }
+    const D = new Float64Array(nT), LO = new Float32Array(nT), HI = new Float32Array(nT), PAD = 2 * O.flickerGap + 0.001;   // each one's plane, and its lowest and highest point
+    for (let i = 0; i < nT; i++) { const j = i * 9; D[i] = N[i * 3] * T[j] + N[i * 3 + 1] * T[j + 1] + N[i * 3 + 2] * T[j + 2]; LO[i] = Math.min(T[j + 1], T[j + 4], T[j + 7]); HI[i] = Math.max(T[j + 1], T[j + 4], T[j + 7]) + PAD; }
     // the area where triangles i and k overlap, both projected onto i's plane (convex clipping)
     const overlap = (i, k) => {
       const nx = N[i * 3], ny = N[i * 3 + 1], nz = N[i * 3 + 2], ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
@@ -591,25 +647,37 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     };
     const pairs = new Map(), seen = new Set();
     const test = (i, k) => {
-      if (TO[i] === TO[k] || owners[TO[i]].sign >= 0 || owners[TO[k]].sign >= 0 || !fights(TO[i], TO[k])) return;
       const dot = N[i * 3] * N[k * 3] + N[i * 3 + 1] * N[k * 3 + 1] + N[i * 3 + 2] * N[k * 3 + 2];
       if (Math.abs(dot) < 0.999) return;
+      const q = i * 9, r = k * 9;                             // (their bounds, apart in x or in z?)
+      for (let c = 0; c < 3; c += 2) if (Math.min(T[q + c], T[q + c + 3], T[q + c + 6]) > Math.max(T[r + c], T[r + c + 3], T[r + c + 6]) + PAD || Math.min(T[r + c], T[r + c + 3], T[r + c + 6]) > Math.max(T[q + c], T[q + c + 3], T[q + c + 6]) + PAD) return;
       // a one-sided face is seen only from the side it faces: two that are never seen from the same side can't fight
       const seenFrom = (w, sgn) => { const m = matOf(w); return m.side === THREE.DoubleSide ? 3 : (m.side === THREE.BackSide ? -sgn : sgn) > 0 ? 1 : 2; };
       if (!(seenFrom(TO[i], 1) & seenFrom(TO[k], Math.sign(dot)))) return;
       const j = k * 9;
       for (let c = 0; c < 9; c += 3) if (Math.abs(N[i * 3] * T[j + c] + N[i * 3 + 1] * T[j + c + 1] + N[i * 3 + 2] * T[j + c + 2] - D[i]) > O.flickerGap) return;
+      if (!fights(TO[i], TO[k])) return;
       const key = i < k ? i * nT + k : k * nT + i; if (seen.has(key)) return; seen.add(key);
       const a = overlap(i, k); if (a < 1e-6 || hidden(i, k)) return;
       const pk = TO[i] < TO[k] ? `${TO[i]}/${TO[k]}` : `${TO[k]}/${TO[i]}`, cur = pairs.get(pk) || { area: 0, best: 0, i, k };
       cur.area += a; if (a > cur.best) { cur.best = a; cur.i = i; cur.k = k; } pairs.set(pk, cur);
     };
-    for (const [key, list] of fine) {
-      const fx = Math.floor(key / 131072) - 65536, fz = key % 131072 - 65536, bigs = big.get(ck(Math.floor(fx / CC), Math.floor(fz / CC))) || [];
-      const all = list.concat(bigs);
-      for (let a = 0; a < list.length; a++) for (let b = a + 1; b < all.length; b++) test(list[a], all[b]);
-    }
-    for (const list of big.values()) for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) test(list[a], list[b]);
+    // the pairs worth testing in a list: sorted by height, each against those that start below its top. The first `small`
+    // of the list are the cell's own triangles, the rest big ones (two big ones are left to their 32 m cell)
+    const sweep = (list, small) => {
+      const S = []; for (let a = 0; a < list.length; a++) if (owners[TO[list[a]]].sign < 0) S.push(a);
+      S.sort((a, b) => LO[list[a]] - LO[list[b]] || a - b);
+      for (let a = 0; a < S.length; a++) {
+        const p = S[a], i = list[p], top = HI[i], own = TO[i];
+        for (let b = a + 1; b < S.length; b++) {
+          const q = S[b], k = list[q]; if (LO[k] > top) break;
+          if (TO[k] === own || (p >= small && q >= small)) continue;
+          if (p < q) test(i, k); else test(k, i);
+        }
+      }
+    };
+    for (const [key, list] of fine) sweep(list.concat(bigAt(Math.floor(key / 131072) - 65536, key % 131072 - 65536)), list.length);
+    for (const list of big.values()) sweep(list, list.length);
     let tried = 0, kept = 0;
     for (const { area, i, k } of pairs.values()) {
       if (area < O.flickerMinArea) continue;
@@ -631,6 +699,8 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     if (render && O.confirmFlicker) { stats.flickerTried = tried; stats.flickerConfirmed = kept; }
     stats.flickerPairs = pairs.size;
   }
+
+  lap("flicker");
 
   /* ======== 4. sky: every camera near the middle of each sky dome ======== */
   // A sky dome is meant to move with the camera. Left behind, the camera sees its far side from near the edge or from
@@ -655,5 +725,6 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
     }
     stats.skyDomes = domes.length;
   }
+  stats.checkSeconds = +((now() - t0) / 1000).toFixed(1);
   return { issues, stats };
 }
