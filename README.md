@@ -155,6 +155,8 @@ paths: [{ name: "track 1", points: [[0, 0, 0], [0, 0, 100]], gauge: "aar-c", low
 - `clearanceAbove`: 1.3 m. Lower things, like platforms, may stand inside the clearance. `lowWidth` narrows the
   outline up to that height, for platforms built to a narrower train.
 - `bottom`: 0.25 m above the rail, so ties and crossings aren't reported.
+- Banked track: give each point a fourth number, the lean in radians (plus when the right-hand rail is higher), and the
+  outline leans with it.
 - `ignore(object)`: leave out what belongs there, like the trains.
 
 These are starting points for spotting modeling mistakes, not an engineering clearance check. Rules differ by place, and

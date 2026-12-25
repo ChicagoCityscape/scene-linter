@@ -127,3 +127,12 @@ test("tracks: a building on the track, and a post too close beside it; a platfor
   assert.ok(lintScene({ THREE, scene, paths: [{ ...paths[0], gauge: "aar-h" }] }).issues.some((is) => /bridge/.test(is.objects.join())));
   assert.deepEqual(lintScene({ THREE, scene, paths: [{ name: "ramp", points: [[60, 0, -90], [60, 9, 90]] }] }).issues, []);
 });
+
+test("tracks: a canted track's outline leans with it, by the fourth number of each point", () => {
+  const scene = new THREE.Scene();
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.2, 3, 0.2), new THREE.MeshStandardMaterial()); m.name = "post"; m.position.set(1.95, 4.5, 0); scene.add(m);
+  const run = (lean) => lintScene({ THREE, scene, paths: [{ name: "curve", points: [[0, 0, -20, lean], [0, 0, 20, lean]] }] }).issues.map((is) => is.type);
+  assert.deepEqual(run(0), ["track-too-close"]);                 // the post is on the left of a track running along +z
+  assert.deepEqual(run(0.1), ["track-blocked"]);                 // the right rail up: the train's top leans left, into the post
+  assert.deepEqual(run(-0.3), []);                               // the left rail up: it leans well away
+});

@@ -738,16 +738,18 @@ export function lintScene({ THREE, scene, areas = [], paths = [], people = [], p
   const GAUGES = { "aar-c": [3.25, 4.72], "aar-f": [3.25, 5.18], "aar-h": [3.25, 6.17] };   // m: width, height above the rail
   const checkPaths = (paths, skipObject, name) => {
     const segs = [], grid = new Map(), C = 16, gk = (x, z) => (x + 65536) * 131072 + (z + 65536);
-    const PT = (p) => (Array.isArray(p) ? p : [p.x, p.y, p.z]);
+    const PT = (p) => (Array.isArray(p) ? p : [p.x, p.y, p.z, p.lean]);
     const PATHS = paths.map((P, pi) => {
       const g = typeof P.gauge === "object" ? [P.gauge.width, P.gauge.height] : GAUGES[P.gauge || "aar-c"];
       if (!g) throw new Error(`path "${P.name}": no gauge "${P.gauge}" (${Object.keys(GAUGES).join(", ")}, or { width, height })`);
       const Q = { name: P.name || `path ${pi + 1}`, half: g[0] / 2, low: (P.lowWidth ?? g[0]) / 2, top: g[1], bottom: P.bottom ?? 0.25, side: Math.max(P.clearance ?? 2.44, g[0] / 2), above: P.clearanceAbove ?? 1.3, ignore: P.ignore, hits: [] };
       let s = 0; const pts = P.points.map(PT);
       for (let i = 0; i + 1 < pts.length; i++) {
-        const [ax, ay, az] = pts[i], [bx, by, bz] = pts[i + 1], len = Math.hypot(bx - ax, bz - az); if (len < 1e-6) continue;
-        const x0 = Math.min(ax, bx) - Q.side, x1 = Math.max(ax, bx) + Q.side, z0 = Math.min(az, bz) - Q.side, z1 = Math.max(az, bz) + Q.side, k = segs.length;
-        segs.push({ Q, ax, ay, az, ux: (bx - ax) / len, uz: (bz - az) / len, up: (by - ay) / len, len, s0: s, x0, x1, z0, z1, y0: Math.min(ay, by) + Q.bottom, y1: Math.max(ay, by) + Q.top });
+        const [ax, ay, az, al = 0] = pts[i], [bx, by, bz, bl = 0] = pts[i + 1], len = Math.hypot(bx - ax, bz - az); if (len < 1e-6) continue;
+        // a canted track's zones lean with it (radians, its right-hand rail up): the box round them grows by as much
+        const lean = (al + bl) / 2, grow = Math.abs(Math.sin(lean)), out = Q.side + grow * Q.top, rise = grow * Q.side;
+        const x0 = Math.min(ax, bx) - out, x1 = Math.max(ax, bx) + out, z0 = Math.min(az, bz) - out, z1 = Math.max(az, bz) + out, k = segs.length;
+        segs.push({ Q, ax, ay, az, ux: (bx - ax) / len, uz: (bz - az) / len, up: (by - ay) / len, len, s0: s, cl: Math.cos(lean), sl: Math.sin(lean), x0, x1, z0, z1, y0: Math.min(ay, by) + Q.bottom - rise, y1: Math.max(ay, by) + Q.top + rise });
         for (let x = Math.floor(x0 / C); x <= Math.floor(x1 / C); x++) for (let z = Math.floor(z0 / C); z <= Math.floor(z1 / C); z++) { const q = gk(x, z); if (!grid.has(q)) grid.set(q, []); grid.get(q).push(k); }
         s += len;
       }
@@ -787,11 +789,11 @@ export function lintScene({ THREE, scene, areas = [], paths = [], people = [], p
         const V3 = [0, 1, 2].map((c) => { const q = (I ? I[t + c] : t + c) * 3; return [W[q], W[q + 1], W[q + 2]]; }), mn = (c) => Math.min(V3[0][c], V3[1][c], V3[2][c]), mx = (c) => Math.max(V3[0][c], V3[1][c], V3[2][c]);
         for (const k of segsIn(mn(0), mn(1), mn(2), mx(0), mx(1), mx(2))) {
           const S = segs[k], Q = S.Q; if (Q.ignore && Q.ignore(o)) continue;
-          const L = V3.map(([x, y, z]) => { const dx = x - S.ax, dz = z - S.az, s = dx * S.ux + dz * S.uz; return [s, dz * S.ux - dx * S.uz, y - S.ay - S.up * s]; });
+          const L = V3.map(([x, y, z]) => { const dx = x - S.ax, dz = z - S.az, s = dx * S.ux + dz * S.uz; const u = dz * S.ux - dx * S.uz, h = y - S.ay - S.up * s; return [s, u * S.cl + h * S.sl, h * S.cl - u * S.sl]; });
           const zones = [[true, -Q.low, Q.low, Q.bottom, Math.min(Q.above, Q.top)], [true, -Q.half, Q.half, Q.above, Q.top], [false, Q.half, Q.side, Q.above, Q.top], [false, -Q.side, -Q.half, Q.above, Q.top]];
           for (const [inside, l0, l1, b, t1] of zones) {
             const poly = cut(L, [0, l0, b], [S.len, l1, t1]); if (!poly.length) continue;
-            const ss = poly.map((p) => p[0]), uu = poly.map((p) => Math.abs(p[1])), m = poly.reduce((q, p) => [q[0] + p[0] / poly.length, q[1] + p[1] / poly.length, q[2] + p[2] / poly.length], [0, 0, 0]);
+            const ss = poly.map((p) => p[0]), uu = poly.map((p) => Math.abs(p[1])), a = poly.reduce((q, p) => [q[0] + p[0] / poly.length, q[1] + p[1] / poly.length, q[2] + p[2] / poly.length], [0, 0, 0]), m = [a[0], a[1] * S.cl - a[2] * S.sl, a[2] * S.cl + a[1] * S.sl];
             const crosses = inside && Math.min(...poly.map((p) => p[1])) <= 0 && Math.max(...poly.map((p) => p[1])) >= 0;
             Q.hits.push({ inside, s0: S.s0 + Math.min(...ss), s1: S.s0 + Math.max(...ss), near: crosses ? 0 : Math.min(...uu), o,
               p: [S.ax + S.ux * m[0] - S.uz * m[1], S.ay + S.up * m[0] + m[2], S.az + S.uz * m[0] + S.ux * m[1]], dir: [S.ux, S.uz], rail: S.ay + S.up * m[0] });
