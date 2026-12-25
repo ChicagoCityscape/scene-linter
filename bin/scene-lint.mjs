@@ -8,7 +8,7 @@
  *              [--chrome <path>] [--chrome-args "<flags>"] [--wait-for-chrome] [--confirm-flicker]
  *
  * A directory (default ".") is served over http on 127.0.0.1 and --page opened from it; a URL is opened as is. The page
- * must set a global hook (window.__sceneLint, or --hook) to { THREE, scene, areas?, people?, peopleMeshes?, seeds?,
+ * must set a global hook (window.__sceneLint, or --hook) to { THREE, scene, areas?, paths?, people?, peopleMeshes?, seeds?,
  * isSign?, locate?, options?, camera?(from, to) } (or to a function returning one, or a promise of one). camera() is
  * only for --shots: it points the view from `from` to `to` ([x, y, z]), renders, and returns a data URL or a canvas
  * (or nothing, and the page is screenshotted).

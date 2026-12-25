@@ -20,6 +20,12 @@
  *   people  [{ position, radius?, object?, group?, name? }]: position is the feet; object (a mesh or group) is the
  *           body, left out of every other check; only people of the same group are compared for overlap
  *   peopleMeshes  merged crowd meshes: their vertices go to the nearest person (within 1.6 m) and they are left out
+ *   paths   [{ name, points: [[x,y,z], ...], gauge?, clearance?, bottom?, clearanceAbove?, ignore?(object) }]: tracks (or other
+ *           ways that must stay open), along the middle, at rail height. gauge: "aar-c" (default: 3.25 m wide, 4.72 m
+ *           high), "aar-f" (5.18 m high), "aar-h" (6.17 m high) or { width, height }: the train's outline, where nothing
+ *           solid may be (from `bottom`, 0.25 m, up). clearance (2.44 m, 8 ft): nothing solid closer to the middle than this,
+ *           but for what is under clearanceAbove (1.3 m: platforms). lowWidth: the outline's width up to
+ *           clearanceAbove, where platforms stand closer than the gauge's width. Hide the trains, or ignore() them
  *   seeds   [[x,y,z]]: points people can stand on, where the floors check's flood fill starts (besides the people)
  *   isSign  (object) -> { w, h, faces? } | null. Default: object.userData.sign = { w, h }, its faces the child meshes,
  *           each a w x h rectangle centred on its origin and facing its local +z (a two-sided sign: two planes back
@@ -35,9 +41,9 @@
  * render?(from, to) -> { data, width, height } (RGBA, like ImageData): with options.confirmFlicker, keeps only the
  * flicker that shows up in pictures.
  */
-export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes = [], seeds = [], isSign, locate, render, options = {} }) {
+export function lintScene({ THREE, scene, areas = [], paths = [], people = [], peopleMeshes = [], seeds = [], isSign, locate, render, options = {} }) {
   const DEFAULTS = {
-    only: ["signs", "people", "floors", "sky", "flicker"],   // which checks to run
+    only: ["signs", "people", "floors", "sky", "flicker", "tracks"],   // which checks to run
     area: null,              // only the areas whose name contains this (people in them; signs within signMargin of them)
     signMargin: 50,          // m: with `area`, the signs this far around the chosen areas
     step: 0.25,              // m: the floors check's grid spacing
@@ -724,6 +730,107 @@ export function lintScene({ THREE, scene, areas = [], people = [], peopleMeshes 
         objects: [`${o.name ? `"${o.name}" ` : ""}${(Array.isArray(o.material) ? o.material[0] : o.material).type.replace("Material", "")} sky dome`], cam: cam(c, c.clone().add(new THREE.Vector3(sp.center.x - c.x, 0, sp.center.z - c.z).setLength(100))) });
     }
     stats.skyDomes = domes.length;
+  }
+  /* ======== 5. tracks: nothing solid in the train's way, or too close beside it ======== */
+  // Each path (a track, or any way that must stay open) is a line of points at rail height. Along it, two zones: the train's
+  // outline (its loading gauge: nothing solid may be inside) and the clearance beside it (nothing solid but what is below
+  // clearanceAbove, as a platform is). A mesh's triangles are cut to each zone, so a wall is found however big it is.
+  const GAUGES = { "aar-c": [3.25, 4.72], "aar-f": [3.25, 5.18], "aar-h": [3.25, 6.17] };   // m: width, height above the rail
+  const checkPaths = (paths, skipObject, name) => {
+    const segs = [], grid = new Map(), C = 16, gk = (x, z) => (x + 65536) * 131072 + (z + 65536);
+    const PT = (p) => (Array.isArray(p) ? p : [p.x, p.y, p.z]);
+    const PATHS = paths.map((P, pi) => {
+      const g = typeof P.gauge === "object" ? [P.gauge.width, P.gauge.height] : GAUGES[P.gauge || "aar-c"];
+      if (!g) throw new Error(`path "${P.name}": no gauge "${P.gauge}" (${Object.keys(GAUGES).join(", ")}, or { width, height })`);
+      const Q = { name: P.name || `path ${pi + 1}`, half: g[0] / 2, low: (P.lowWidth ?? g[0]) / 2, top: g[1], bottom: P.bottom ?? 0.25, side: Math.max(P.clearance ?? 2.44, g[0] / 2), above: P.clearanceAbove ?? 1.3, ignore: P.ignore, hits: [] };
+      let s = 0; const pts = P.points.map(PT);
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const [ax, ay, az] = pts[i], [bx, by, bz] = pts[i + 1], len = Math.hypot(bx - ax, bz - az); if (len < 1e-6) continue;
+        const x0 = Math.min(ax, bx) - Q.side, x1 = Math.max(ax, bx) + Q.side, z0 = Math.min(az, bz) - Q.side, z1 = Math.max(az, bz) + Q.side, k = segs.length;
+        segs.push({ Q, ax, ay, az, ux: (bx - ax) / len, uz: (bz - az) / len, up: (by - ay) / len, len, s0: s, x0, x1, z0, z1, y0: Math.min(ay, by) + Q.bottom, y1: Math.max(ay, by) + Q.top });
+        for (let x = Math.floor(x0 / C); x <= Math.floor(x1 / C); x++) for (let z = Math.floor(z0 / C); z <= Math.floor(z1 / C); z++) { const q = gk(x, z); if (!grid.has(q)) grid.set(q, []); grid.get(q).push(k); }
+        s += len;
+      }
+      return Q;
+    });
+    const seenSeg = new Int32Array(segs.length); let stampS = 0;
+    // the segments a box touches
+    const segsIn = (x0, y0, z0, x1, y1, z1) => {
+      stampS++; const out = [], add = (k) => { if (seenSeg[k] === stampS) return; seenSeg[k] = stampS; const S = segs[k]; if (S.x0 <= x1 && S.x1 >= x0 && S.z0 <= z1 && S.z1 >= z0 && S.y0 <= y1 && S.y1 >= y0) out.push(k); };
+      const a = Math.floor(x0 / C), b = Math.floor(x1 / C), c = Math.floor(z0 / C), d = Math.floor(z1 / C);
+      if ((b - a + 1) * (d - c + 1) > 400) for (let k = 0; k < segs.length; k++) add(k);
+      else for (let x = a; x <= b; x++) for (let z = c; z <= d; z++) for (const k of grid.get(gk(x, z)) || []) add(k);
+      return out;
+    };
+    // a triangle in a segment's own frame (along, across, up from the rail), cut to a zone: the cut piece's points
+    const cut = (tri, lo, hi) => {
+      let poly = tri;
+      for (let ax = 0; ax < 3 && poly.length; ax++) for (const sg of [1, -1]) {
+        const lim = sg > 0 ? lo[ax] : -hi[ax], out = [];
+        for (let m = 0; m < poly.length; m++) {
+          const A = poly[m], B = poly[(m + 1) % poly.length], a = sg * A[ax] - lim, b = sg * B[ax] - lim;
+          if (a >= 0) out.push(A);
+          if ((a >= 0) !== (b >= 0)) { const t = a / (a - b); out.push([0, 1, 2].map((c) => A[c] + (B[c] - A[c]) * t)); }
+        }
+        poly = out;
+      }
+      return poly;
+    };
+    const bx = new THREE.Box3(), mw = new THREE.Matrix4(), im = new THREE.Matrix4();
+    const scan = (o, mat) => {
+      bx.copy(o.geometry.boundingBox).applyMatrix4(mat);
+      if (!segsIn(bx.min.x, bx.min.y, bx.min.z, bx.max.x, bx.max.y, bx.max.z).length) return;
+      const g = o.geometry, P = g.attributes.position, n = P.count, W = new Float64Array(n * 3), v = new THREE.Vector3();
+      for (let i = 0; i < n; i++) { v.fromBufferAttribute(P, i).applyMatrix4(mat); W[i * 3] = v.x; W[i * 3 + 1] = v.y; W[i * 3 + 2] = v.z; }
+      const I = g.index ? g.index.array : null, all = I ? I.length : n, st = g.drawRange?.start || 0, en = Math.min(all, st + (g.drawRange && isFinite(g.drawRange.count) ? g.drawRange.count : all));
+      for (let t = st; t + 2 < en; t += 3) {
+        const V3 = [0, 1, 2].map((c) => { const q = (I ? I[t + c] : t + c) * 3; return [W[q], W[q + 1], W[q + 2]]; }), mn = (c) => Math.min(V3[0][c], V3[1][c], V3[2][c]), mx = (c) => Math.max(V3[0][c], V3[1][c], V3[2][c]);
+        for (const k of segsIn(mn(0), mn(1), mn(2), mx(0), mx(1), mx(2))) {
+          const S = segs[k], Q = S.Q; if (Q.ignore && Q.ignore(o)) continue;
+          const L = V3.map(([x, y, z]) => { const dx = x - S.ax, dz = z - S.az, s = dx * S.ux + dz * S.uz; return [s, dz * S.ux - dx * S.uz, y - S.ay - S.up * s]; });
+          const zones = [[true, -Q.low, Q.low, Q.bottom, Math.min(Q.above, Q.top)], [true, -Q.half, Q.half, Q.above, Q.top], [false, Q.half, Q.side, Q.above, Q.top], [false, -Q.side, -Q.half, Q.above, Q.top]];
+          for (const [inside, l0, l1, b, t1] of zones) {
+            const poly = cut(L, [0, l0, b], [S.len, l1, t1]); if (!poly.length) continue;
+            const ss = poly.map((p) => p[0]), uu = poly.map((p) => Math.abs(p[1])), m = poly.reduce((q, p) => [q[0] + p[0] / poly.length, q[1] + p[1] / poly.length, q[2] + p[2] / poly.length], [0, 0, 0]);
+            const crosses = inside && Math.min(...poly.map((p) => p[1])) <= 0 && Math.max(...poly.map((p) => p[1])) >= 0;
+            Q.hits.push({ inside, s0: S.s0 + Math.min(...ss), s1: S.s0 + Math.max(...ss), near: crosses ? 0 : Math.min(...uu), o,
+              p: [S.ax + S.ux * m[0] - S.uz * m[1], S.ay + S.up * m[0] + m[2], S.az + S.uz * m[0] + S.ux * m[1]], dir: [S.ux, S.uz], rail: S.ay + S.up * m[0] });
+          }
+        }
+      }
+    };
+    scene.traverseVisible((o) => {
+      if (!o.isMesh || !o.layers.isEnabled(0) || !o.geometry?.attributes?.position || skipObject(o)) return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      if (o.isInstancedMesh) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, im); scan(o, mw.multiplyMatrices(o.matrixWorld, im)); }
+      else scan(o, o.matrixWorld);
+    });
+    // hits within 1 m of each other along a path are one obstruction, with everything it is made of
+    const found = [];
+    for (const Q of PATHS) for (const inside of [true, false]) {
+      let cur = null;
+      for (const h of Q.hits.filter((q) => q.inside === inside).sort((a, b) => a.s0 - b.s0)) {
+        if (!cur || h.s0 > cur.s1 + 1) found.push(cur = { path: Q.name, inside, side: Q.side, s0: h.s0, s1: h.s1, near: h.near, objects: new Set(), p: h.p, dir: h.dir, rail: h.rail });
+        if (h.near < cur.near) { cur.near = h.near; cur.p = h.p; cur.dir = h.dir; cur.rail = h.rail; }
+        cur.s1 = Math.max(cur.s1, h.s1); cur.objects.add(h.o);
+      }
+    }
+    // (what stands in the train's outline is reported once, not again for the part of it in the clearance beside)
+    return found.filter((f) => f.inside || !found.some((q) => q.inside && q.path === f.path && q.s0 <= f.s1 + 1 && q.s1 >= f.s0 - 1)).map((f) => ({ ...f, objects: [...new Set([...f.objects].map(name))],
+      type: f.inside ? "track-blocked" : "track-too-close", amount: +(f.inside ? f.s1 - f.s0 : f.near).toFixed(2),
+      what: f.inside ? `something solid stands in the train's way on ${f.path}, along ${Math.max(f.s1 - f.s0, 0.01).toFixed(2)} m of it`
+        : `something solid is ${f.near.toFixed(2)} m from the middle of ${f.path} (at least ${f.side.toFixed(2)} m is needed), along ${Math.max(f.s1 - f.s0, 0.01).toFixed(2)} m of it`,
+      from: [f.p[0] - f.dir[0] * 14 - f.dir[1] * 5, f.rail + 7, f.p[2] - f.dir[1] * 14 + f.dir[0] * 5] }));
+  };
+  if (want("tracks") && paths.length) {
+    const t1 = now(), solid = (o) => { const m = Array.isArray(o.material) ? o.material[0] : o.material; return !skipMat(m); };
+    const label1 = (o) => { const i = owners.findIndex((w) => w.o === o); return i < 0 ? o.name || o.type : describe(i); };
+    const byName = O.area && paths.filter((P) => match({ name: P.name || "" }));
+    for (const f of checkPaths(byName && byName.length ? byName : paths, (o) => excluded.has(o) || !solid(o), label1)) {
+      const p = V(f.p), A = areaOf(p); if (O.area && !(byName && byName.length) && !chosen.includes(A)) continue;
+      issues.push({ type: f.type, area: A ? A.name : null, at: where(p), amount: f.amount, what: f.what, objects: f.objects.slice(0, 8), cam: cam(V(f.from), p) });
+    }
+    stats.paths = paths.length; stats.tracksSeconds = +((now() - t1) / 1000).toFixed(1);
   }
   stats.checkSeconds = +((now() - t0) / 1000).toFixed(1);
   return { issues, stats };

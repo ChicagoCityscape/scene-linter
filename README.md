@@ -10,6 +10,7 @@ scene-linter checks a three.js scene for:
 - **People** standing in each other, in a wall, or floating above the floor
 - **Floors** with small steps where two surfaces should be level
 - **The sky**: a sky dome left behind when the camera moves, which shows up as a pale band or seam across the sky
+- **Tracks**: something solid in a train's way, or too close beside it
 - **Flicker**: two surfaces in the same spot, which trade places as the camera moves (z-fighting)
 
 It only reads the scene's geometry, so it doesn't need to render anything. It runs in a browser page (through the
@@ -134,6 +135,30 @@ pair.
 |--------|---------|
 | `flickerGap` | 0.005 m |
 | `flickerMinArea` | 0.0025 m² |
+
+### Tracks
+
+Give each track in `paths` as a line of points along its middle, at rail height:
+
+```js
+paths: [{ name: "track 1", points: [[0, 0, 0], [0, 0, 100]], gauge: "aar-c", lowWidth: 2.9 }]
+```
+
+| Issue | What it means |
+|---|---|
+| `track-blocked` | Something solid is inside the train's outline, the loading gauge. |
+| `track-too-close` | Something solid is outside the outline but within `clearance` of the track's middle. |
+
+- `gauge`: `aar-c` (the default: 3.25 m wide, 4.72 m high), `aar-f` (5.18 m high), `aar-h` (6.17 m high), or your own
+  `{ width, height }`. Each is checked as a plain box, though the real AAR plates narrow at the top and bottom.
+- `clearance`: 2.44 m (8 ft). Set 0 in a tunnel, to check only the outline.
+- `clearanceAbove`: 1.3 m. Lower things, like platforms, may stand inside the clearance. `lowWidth` narrows the
+  outline up to that height, for platforms built to a narrower train.
+- `bottom`: 0.25 m above the rail, so ties and crossings aren't reported.
+- `ignore(object)`: leave out what belongs there, like the trains.
+
+These are starting points for spotting modeling mistakes, not an engineering clearance check. Rules differ by place, and
+the extra room trains need on curves isn't added. The same check works for any way that has to stay open, like a road.
 
 ### The sky
 

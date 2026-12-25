@@ -106,3 +106,24 @@ test("small surfaces against a big one: found wherever they are on it, also just
   assert.ok(Math.abs(found.near - 1) < 0.01 && Math.abs(found.edge - 12) < 0.05, JSON.stringify(found));
   assert.ok(stats.flickerSeconds >= 0 && stats.checkSeconds >= stats.gatherSeconds);
 });
+
+test("tracks: a building on the track, and a post too close beside it; a platform, a bridge and a post 2.5 m off are fine", () => {
+  const scene = new THREE.Scene();
+  const box = (name, w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: 0x884422 })); m.name = name; m.position.set(x, y, z); scene.add(m); return m; };
+  box("ground", 200, 0.2, 200, 0, -0.3, 0);
+  box("hut", 6, 4, 8, 2, 2, 10);                                  // its walls cross the track (along z, x = 0)
+  box("post near", 0.2, 6, 0.2, 2.1, 3, -20);                     // 2 m from the middle: outside the train, inside the clearance
+  box("post clear", 0.2, 6, 0.2, -2.6, 3, -20);
+  box("platform", 3, 1.2, 40, -3.2, 0.6, -50);                    // its edge 1.7 m from the middle, 1.2 m high
+  box("bridge", 40, 1, 6, 0, 6, 40);
+  const paths = [{ name: "track 1", points: [[0, 0, -90], [0, 0, 0], [0, 0, 90]] }];
+  const { issues, stats } = lintScene({ THREE, scene, paths });
+  assert.deepEqual(issues.map((is) => is.type).sort(), ["track-blocked", "track-too-close"]);
+  const hut = issues.find((is) => is.type === "track-blocked"), post = issues.find((is) => is.type === "track-too-close");
+  assert.match(hut.objects.join(), /hut/); assert.ok(Math.abs(hut.at.z - 6) < 0.1 || Math.abs(hut.at.z - 14) < 0.1 || Math.abs(hut.at.z - 10) < 4.1);
+  assert.match(post.objects.join(), /post near/); assert.ok(Math.abs(post.amount - 2) < 0.01, `${post.amount}`);
+  assert.equal(stats.paths, 1);
+  // a taller gauge meets the bridge; a sloped track is followed up and over the ground
+  assert.ok(lintScene({ THREE, scene, paths: [{ ...paths[0], gauge: "aar-h" }] }).issues.some((is) => /bridge/.test(is.objects.join())));
+  assert.deepEqual(lintScene({ THREE, scene, paths: [{ name: "ramp", points: [[60, 0, -90], [60, 9, 90]] }] }).issues, []);
+});
