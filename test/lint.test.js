@@ -136,3 +136,31 @@ test("tracks: a canted track's outline leans with it, by the fourth number of ea
   assert.deepEqual(run(0.1), ["track-blocked"]);                 // the right rail up: the train's top leans left, into the post
   assert.deepEqual(run(-0.3), []);                               // the left rail up: it leans well away
 });
+
+test("surfaces: a track bed or a road that changes color all at once is reported; a crossing, a gradual change and lane lines are not", () => {
+  const scene = new THREE.Scene();
+  const slab = (name, x, w, z0, z1, color, y = 0) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, z1 - z0).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color })); m.name = name; m.position.set(x, y, (z0 + z1) / 2); scene.add(m); return m; };
+  const line = (x) => [[x, 0, -100], [x, 0, 100]];
+  slab("gravel", 0, 6, -100, 0, 0x6b6257); slab("slab", 0, 6, 0, 100, 0xb8b2a8);                                    // reported
+  slab("gravel", 20, 6, -100, 100, 0x6b6257); slab("crossing", 20, 6, -8, 8, 0xb8b2a8, 0.05);                        // a grade crossing
+  for (let i = 0; i < 40; i++) slab("fade", 40, 6, -100 + i * 5, -95 + i * 5, new THREE.Color(0x6b6257).lerp(new THREE.Color(0x968e83), i / 39));
+  slab("street", 60, 10, -100, 100, 0x77777a); for (let i = 0; i < 20; i++) slab("lane line", 60, 0.3, i * 5, i * 5 + 4, 0xffffff, 0.01);
+  slab("old street", 80, 10, -100, 0, 0x55555a); slab("new street", 80, 10, 0, 100, 0x99999c);                       // reported, where two roads join
+  const run = (o = {}) => lintScene({ THREE, scene, options: { only: ["surfaces"], ...o }, paths: [0, 20, 40].map((x) => ({ name: "track " + x, points: line(x) })),
+    roads: [{ name: "striped", width: 10, points: line(60) }, { name: "west", width: 10, points: [[80, 0, -100], [80, 0, 0]] }, { name: "east", width: 10, points: [[80, 0, 100], [80, 0, 0]] }] }).issues;
+  const is = run(); assert.deepEqual(is.map((q) => q.type).sort(), ["road-color", "track-color"], JSON.stringify(is, null, 1));
+  const t = is.find((q) => q.type === "track-color"); assert.ok(Math.abs(t.at.x) < 0.1 && Math.abs(t.at.z) < 2, JSON.stringify(t.at)); assert.match(t.objects.join(), /before: "gravel".*after: "slab"/);
+  assert.ok(Math.abs(is.find((q) => q.type === "road-color").at.z) < 2);
+  assert.deepEqual(run({ surfaceDiff: 60 }), []);
+  assert.ok(run({ surfacePatch: 5 }).some((q) => /track 20/.test(q.what)));                                         // (the crossing, when it doesn't count as one)
+});
+
+test("surfaces: with render(), a bed painted flat beside one of real ties is found by its look, though both average the same from above", () => {
+  const scene = new THREE.Scene();
+  for (const [name, z] of [["painted", -50], ["real", 50]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(6, 100).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x8f887c })); m.name = name; m.position.z = z; scene.add(m); }
+  // stands in for a renderer: pale up to z = 0, dark past it
+  const render = (from, to) => ({ width: 32, height: 18, data: Uint8ClampedArray.from({ length: 32 * 18 * 4 }, (_, i) => (i % 4 === 3 ? 255 : to[2] < 0 ? 170 : 90)) });
+  const run = (extra) => lintScene({ THREE, scene, options: { only: ["surfaces"] }, paths: [{ name: "track 1", points: [[0, 0, -100], [0, 0, 100]] }], ...extra }).issues;
+  assert.deepEqual(run({}), []);
+  const is = run({ render }); assert.equal(is.length, 1, JSON.stringify(is)); assert.match(is[0].what, /in pictures/); assert.ok(Math.abs(is[0].at.z) < 2);
+});

@@ -6,9 +6,10 @@
  *              [--area <name>] [--step 0.25] [--min-step 0.01] [--max-step 0.3] [--min-cut 0.03] [--headroom 1.9]
  *              [--curbs 0.15,0.13] [--probe "x,z;x,z"] [--size 1280x720] [--timeout 300] [--config scene-lint.config.json]
  *              [--chrome <path>] [--chrome-args "<flags>"] [--wait-for-chrome] [--confirm-flicker]
+ *              [--surface-diff 12] [--surface-patch 35]
  *
  * A directory (default ".") is served over http on 127.0.0.1 and --page opened from it; a URL is opened as is. The page
- * must set a global hook (window.__sceneLint, or --hook) to { THREE, scene, areas?, paths?, people?, peopleMeshes?, seeds?,
+ * must set a global hook (window.__sceneLint, or --hook) to { THREE, scene, areas?, paths?, roads?, people?, peopleMeshes?, seeds?,
  * isSign?, locate?, options?, camera?(from, to) } (or to a function returning one, or a promise of one). camera() is
  * only for --shots: it points the view from `from` to `to` ([x, y, z]), renders, and returns a data URL or a canvas
  * (or nothing, and the page is screenshotted).
@@ -44,7 +45,7 @@ const TIMEOUT = +get("timeout", 300) * 1000;
 const list = (s) => (Array.isArray(s) ? s : String(s).split(",").filter(Boolean));
 // options for lintScene: the config's `options`, then the flags (the hook's own options are merged in the page, under these)
 const opts = { ...(cfg.options || {}) };
-const NUM = { step: "step", "min-step": "minStep", "max-step": "maxStep", "min-cut": "minCut", headroom: "headroom", "sign-margin": "signMargin" };
+const NUM = { step: "step", "min-step": "minStep", "max-step": "maxStep", "min-cut": "minCut", headroom: "headroom", "sign-margin": "signMargin", "surface-diff": "surfaceDiff", "surface-patch": "surfacePatch" };
 for (const [f, k] of Object.entries(NUM)) if (flags[f] != null) opts[k] = +flags[f];
 if (flags.only) opts.only = list(flags.only);
 if (flags.area) opts.area = flags.area;
@@ -118,11 +119,13 @@ try {
     if (!h || !h.THREE || !h.scene) throw new Error("the hook must give at least { THREE, scene }");
     // --confirm-flicker: pictures from the hook's camera(), which must return the canvas it drew on (not a promise)
     let render = h.render;
-    if (!render && opts.confirmFlicker && typeof h.camera === "function") {
+    // (and the surfaces check's, when there is such a camera)
+    const only = opts.only || h.options?.only, color = !only || only.includes("surfaces");
+    if (!render && (opts.confirmFlicker || (color && (h.paths || h.roads))) && typeof h.camera === "function") {
       const cv = document.createElement("canvas"); cv.width = 320; cv.height = 180; const c2 = cv.getContext("2d", { willReadFrequently: true });
       render = (from, to) => {
         const r = h.camera(from, to);
-        if (!r || typeof r.then === "function" || !(r.getContext || r instanceof HTMLCanvasElement)) throw new Error("--confirm-flicker needs camera(from, to) to return its canvas, not a promise");
+        if (!r || typeof r.then === "function" || !(r.getContext || r instanceof HTMLCanvasElement)) { if (!opts.confirmFlicker) return null; throw new Error("--confirm-flicker needs camera(from, to) to return its canvas, not a promise"); }
         c2.drawImage(r, 0, 0, 320, 180); return c2.getImageData(0, 0, 320, 180);
       };
     }

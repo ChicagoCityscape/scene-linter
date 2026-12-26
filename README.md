@@ -11,6 +11,7 @@ scene-linter checks a three.js scene for:
 - **Floors** with small steps where two surfaces should be level
 - **The sky**: a sky dome left behind when the camera moves, which shows up as a pale band or seam across the sky
 - **Tracks**: something solid in a train's way, or too close beside it
+- **Surfaces**: a track's bed or a roadway that changes color all at once
 - **Flicker**: two surfaces in the same spot, which trade places as the camera moves (z-fighting)
 
 It only reads the scene's geometry, so it doesn't need to render anything. It runs in a browser page (through the
@@ -161,6 +162,37 @@ paths: [{ name: "track 1", points: [[0, 0, 0], [0, 0, 100]], gauge: "aar-c", low
 
 These are starting points for spotting modeling mistakes, not an engineering clearance check. Rules differ by place, and
 the extra room trains need on curves isn't added. The same check works for any way that has to stay open, like a road.
+
+### Surfaces
+
+When a scene is put together from separate models, each brings its own idea of what gravel or asphalt looks like, and a
+hard line shows where they meet. This check follows the middle of each track in `paths` and each road in `roads`, and
+compares the 10 m before each point with the 10 m after it:
+
+```js
+roads: [{ name: "63rd St", points: [[-100, 0, 0], [100, 0, 0]], width: 12 }]   // along the middle, at the pavement's height
+```
+
+| Issue | What it means |
+|---|---|
+| `track-color` | The bed under a track changes color all at once. |
+| `road-color` | A roadway does. Roads that meet end to end are followed as one. |
+
+It looks straight down and uses each surface's own color: the material, its texture, and vertex and instance colors.
+Colors that a custom shader works out, and the lighting, aren't seen; set `material.userData.lintColor` to give a
+material's real color. A change that goes back to the first color soon after, like a grade crossing, isn't reported, and neither is a road that
+turns green (grass, where the road isn't drawn).
+
+Two beds can average the same color from above and still look nothing alike, like ties painted on a flat strip beside
+real ones. So if your page's `camera(from, to)` returns its canvas, the tool also takes pictures from a low angle
+wherever a track bed's materials change, and compares those. Shadows and passing trains can fool the pictures, so hide the
+trains first. A path with `only: "surfaces"` is left out of the Tracks check.
+
+| Option | Default |
+|--------|---------|
+| `surfaceDiff` (`--surface-diff`) | 12 (CIE Lab distance; about 2 is the least you'd notice side by side) |
+| `surfaceWindow` | 10 m |
+| `surfacePatch` (`--surface-patch`) | 35 m: the longest crossing to ignore |
 
 ### The sky
 
