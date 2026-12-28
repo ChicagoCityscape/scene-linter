@@ -12,6 +12,7 @@ scene-linter checks a three.js scene for:
 - **The sky**: a sky dome left behind when the camera moves, which shows up as a pale band or seam across the sky
 - **Tracks**: something solid in a train's way, or too close beside it
 - **Surfaces**: a track's bed or a roadway that changes color all at once
+- **Wires**: an overhead wire with a gap in it, or that stops in mid-air
 - **Flicker**: two surfaces in the same spot, which trade places as the camera moves (z-fighting)
 
 It only reads the scene's geometry, so it doesn't need to render anything. It runs in a browser page (through the
@@ -193,6 +194,31 @@ trains first. A path with `only: "surfaces"` is left out of the Tracks check.
 | `surfaceDiff` (`--surface-diff`) | 12 (CIE Lab distance; about 2 is the least you'd notice side by side) |
 | `surfaceWindow` | 10 m |
 | `surfacePatch` (`--surface-patch`) | 35 m: the longest crossing to ignore |
+
+### Wires
+
+A wire over a railroad is often drawn in many short pieces, and it's easy to lose some of them. This check follows every
+wire and reports the places where it isn't joined to anything:
+
+```js
+wires: [{ name: "track 1 contact wire", points: [[0, 6, 0], [0, 6, 50], [0, 6, 100]] }],   // or segments: [[a, b], ...]
+wireEnds: [[0, 6, 0], (p) => p.z > 99],   // where a wire is meant to stop: a point (within 3 m, or a 4th number), or a function
+```
+
+Any `THREE.Line` or `THREE.LineSegments` with `object.userData.wire = true` (or a name) is checked too.
+
+| Issue | What it means |
+|---|---|
+| `wire-gap` | A wire stops, and starts again farther on, roughly in line. |
+| `wire-end` | A wire ends in mid-air, with nothing solid there to hold it. |
+
+It doesn't check whether a wire that isn't drawn at all is missing.
+
+| Option | Default |
+|--------|---------|
+| `wireJoin` | 0.25 m: ends this close are joined |
+| `wireGap` | 150 m: the longest gap to look across |
+| `wireAnchor` | 0.3 m: an end this close to something solid is fixed to it |
 
 ### The sky
 

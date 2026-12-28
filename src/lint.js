@@ -29,6 +29,9 @@
  *           (only: "surfaces": looked at by that check alone)
  *   roads   [{ name, points: [[x,y,z], ...], width?, ignore?(object) }]: roads, along the middle, at the pavement's height,
  *           for the surfaces check (which looks at the paths' beds too): colors that change all at once along the way
+ *   wires   [{ name, points: [[x,y,z], ...] } or { name, segments: [[a, b], ...] } or { object: a THREE.Line }]: wires and cables,
+ *           besides every Line in the scene with userData.wire (true, or a name). mesh: what draws it, if it's a mesh
+ *   wireEnds  [[x,y,z,radius?] or (p) => boolean]: where a wire is meant to end in the open (radius 3 m by default)
  *   seeds   [[x,y,z]]: points people can stand on, where the floors check's flood fill starts (besides the people)
  *   isSign  (object) -> { w, h, faces? } | null. Default: object.userData.sign = { w, h }, its faces the child meshes,
  *           each a w x h rectangle centred on its origin and facing its local +z (a two-sided sign: two planes back
@@ -44,9 +47,9 @@
  * render?(from, to) -> { data, width, height } (RGBA, like ImageData): with options.confirmFlicker, keeps only the
  * flicker that shows up in pictures.
  */
-export function lintScene({ THREE, scene, areas = [], paths = [], roads = [], people = [], peopleMeshes = [], seeds = [], isSign, locate, render, options = {} }) {
+export function lintScene({ THREE, scene, areas = [], paths = [], roads = [], wires = [], wireEnds = [], people = [], peopleMeshes = [], seeds = [], isSign, locate, render, options = {} }) {
   const DEFAULTS = {
-    only: ["signs", "people", "floors", "sky", "flicker", "tracks", "surfaces"],   // which checks to run
+    only: ["signs", "people", "floors", "sky", "flicker", "tracks", "surfaces", "wires"],   // which checks to run
     area: null,              // only the areas whose name contains this (people in them; signs within signMargin of them)
     signMargin: 50,          // m: with `area`, the signs this far around the chosen areas
     step: 0.25,              // m: the floors check's grid spacing
@@ -73,6 +76,9 @@ export function lintScene({ THREE, scene, areas = [], paths = [], roads = [], pe
     surfaceDiff: 12,         // the least change of color along a track's bed or a road that is reported (CIE Lab distance)
     surfaceWindow: 10,       // m: how much of the way before and after a place is averaged and compared
     surfacePatch: 35,        // m: a change that goes back within this (a grade crossing) isn't reported
+    wireJoin: 0.25,          // m: two pieces of wire whose ends are this close are joined
+    wireGap: 150,            // m: two loose ends that face each other within this are a gap in one wire
+    wireAnchor: 0.3,         // m: a loose end this close to something solid is fixed to it
     confirmFlicker: false,   // with render(): keep only the flicker that shows in pictures (see confirmFlicker below)
     confirmMix: 0.05,        // the share of the overlap's pixels that must show the "wrong" surface to count as flicker
     confirmDistances: [3, 15, 60],   // m: how far back the confirming pictures are taken from
@@ -839,6 +845,70 @@ export function lintScene({ THREE, scene, areas = [], paths = [], roads = [], pe
       issues.push({ type: f.type, area: A ? A.name : null, at: where(p), amount: f.amount, what: f.what, objects: f.objects.slice(0, 8), cam: cam(V(f.from), p) });
     }
     stats.paths = paths.length; stats.tracksSeconds = +((now() - t1) / 1000).toFixed(1);
+  }
+  /* ======== wires: an overhead wire (or any cable) that stops in mid-air, or stops and starts again farther on ======== */
+  // Takes every wire apart into straight pieces, and looks at both ends of each: an end is joined when another piece goes on from
+  // it, or passes it, within wireJoin. (A second copy of the same piece doesn't count.) A loose end facing another one, within
+  // wireGap and roughly in line, is a gap between the two, even when both hang from something. Any other loose end is reported
+  // unless something solid is within wireAnchor of it (the pole or wall it's fixed to) or it's one of the ends given as right.
+  const checkWires = (wires, ends, skipObject, opt) => {
+    const PT = (p) => (Array.isArray(p) ? p : [p.x, p.y, p.z]), segs = [], CELL = 8, grid = new Map();
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = (a) => Math.sqrt(dot(a, a));
+    const add = (a, b, w) => { const L = len(sub(b, a)); if (!(L > 1e-4)) return; const s = { a, b, L, w, u: sub(b, a).map((v) => v / L) }, i = segs.push(s) - 1;
+      for (let k = 0, n = Math.ceil(L / (CELL / 2)), last = null; k <= n; k++) { const q = Math.floor((a[0] + (b[0] - a[0]) * k / n) / CELL) + "," + Math.floor((a[2] + (b[2] - a[2]) * k / n) / CELL); if (q !== last) { if (!grid.has(q)) grid.set(q, []); grid.get(q).push(i); last = q; } } };
+    const v = new THREE.Vector3();
+    wires.forEach((W, i) => {
+      const w = W.name || (W.object && W.object.name) || "wire " + (i + 1), o = W.object;
+      if (W.points) W.points.map(PT).forEach((p, k, l) => { if (k) add(l[k - 1], p, w); });
+      for (const [a, b] of W.segments || []) add(PT(a), PT(b), w);
+      if (o && o.geometry && o.geometry.attributes.position) {
+        const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count, at = (k) => v.fromBufferAttribute(P, I ? I.getX(k) : k).applyMatrix4(o.matrixWorld).toArray();
+        if (o.isLineSegments) for (let k = 0; k + 1 < n; k += 2) add(at(k), at(k + 1), w); else for (let k = 0; k + 1 < n + (o.isLineLoop ? 1 : 0); k++) add(at(k), at((k + 1) % n), w);
+      }
+    });
+    const loose = [];
+    segs.forEach((s, i) => { for (const [p, out] of [[s.a, s.u.map((q) => -q)], [s.b, s.u]]) {
+      let joined = false; const cx = Math.floor(p[0] / CELL), cz = Math.floor(p[2] / CELL);
+      for (let x = cx - 1; x <= cx + 1 && !joined; x++) for (let z = cz - 1; z <= cz + 1 && !joined; z++) for (const j of grid.get(x + "," + z) || []) {
+        if (j === i) continue; const t = segs[j], k = Math.min(Math.max(dot(sub(p, t.a), t.u), 0), t.L), near = t.a.map((q, c) => q + t.u[c] * k);
+        if (len(sub(p, near)) > opt.join) continue;
+        // it goes on when some of it lies ahead of this end, or off to a side of it
+        if ([t.a, t.b].some((q) => { const r = sub(q, p), f = dot(r, out), L = len(r); return L > opt.join && (f > opt.join || f > -0.9 * L); })) { joined = true; break; }
+      }
+      if (!joined && !loose.some((q) => len(sub(q.p, p)) < opt.join && dot(q.out, out) > 0.9)) loose.push({ p, out, w: s.w });
+    } });
+    // (the ones meant to end there are fine)
+    const ok = (ends || []).map((e) => (typeof e === "function" ? (p) => e(new THREE.Vector3(...p)) : ((q, r) => (p) => len(sub(p, q)) <= r)(PT(e), (Array.isArray(e) ? e[3] : e.radius) ?? 3)));
+    for (let i = loose.length - 1; i >= 0; i--) if (ok.some((f) => f(loose[i].p))) loose.splice(i, 1);
+    // each loose end's nearest partner straight ahead, facing back at it
+    const pairs = []; loose.forEach((A, i) => loose.forEach((B, j) => { if (j <= i) return; const r = sub(B.p, A.p), L = len(r); if (L > opt.gap || L < 1e-6) return; if (dot(A.out, r) / L > 0.97 && dot(B.out, r) / L < -0.97) pairs.push([L, A, B]); }));
+    const used = new Set(), found = []; for (const [L, A, B] of pairs.sort((a, b) => a[0] - b[0])) { if (used.has(A) || used.has(B)) continue; used.add(A); used.add(B); found.push({ type: "wire-gap", p: A.p.map((q, c) => (q + B.p[c]) / 2), amount: L, w: A.w, dir: A.out }); }
+    // of the others, those fixed to something are fine
+    const rest = loose.filter((q) => !used.has(q)), tri = new THREE.Triangle(), near = new THREE.Vector3(), bx = new THREE.Box3(), im = new THREE.Matrix4(), mw = new THREE.Matrix4();
+    const scan = (o, mat) => {
+      bx.copy(o.geometry.boundingBox).applyMatrix4(mat).expandByScalar(opt.anchor); const L = rest.filter((q) => !q.held && bx.containsPoint(v.fromArray(q.p))); if (!L.length) return;
+      const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count;
+      for (let k = 0; k + 2 < n; k += 3) { [tri.a, tri.b, tri.c].forEach((c, m) => c.fromBufferAttribute(P, I ? I.getX(k + m) : k + m).applyMatrix4(mat)); for (const q of L) if (!q.held && tri.closestPointToPoint(v.fromArray(q.p), near).distanceTo(v) <= opt.anchor) q.held = true; }
+    };
+    const own = new Set(wires.flatMap((W) => [W.object, W.mesh]).filter(Boolean));   // (a wire drawn as a mesh isn't what holds itself up)
+    if (rest.length) scene.traverseVisible((o) => {
+      if (!o.isMesh || own.has(o) || !o.layers.isEnabled(0) || !o.geometry?.attributes?.position || skipObject(o)) return; if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      if (o.isInstancedMesh) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, im); scan(o, mw.multiplyMatrices(o.matrixWorld, im)); } else scan(o, o.matrixWorld);
+    });
+    for (const q of rest) if (!q.held) found.push({ type: "wire-end", p: q.p, amount: 0, w: q.w, dir: q.out });
+    // wires that stop side by side (a contact wire and the messenger above it) are one issue
+    const out = []; for (const f of found) { const g = out.find((q) => q.type === f.type && len(sub(q.p, f.p)) < 3); if (g) g.n++; else out.push({ ...f, n: 1 }); }
+    return out.map((f) => ({ type: f.type, p: f.p, amount: +f.amount.toFixed(2), objects: [f.w], from: [f.p[0] - f.dir[0] * 22 - f.dir[2] * 5, f.p[1] + 1, f.p[2] - f.dir[2] * 22 + f.dir[0] * 5],
+      what: (f.n > 1 ? f.n + " wires" : "a wire") + (f.type === "wire-gap" ? (f.n > 1 ? " stop and start" : " stops and starts") + " again " + f.amount.toFixed(2) + " m farther on" : (f.n > 1 ? " end" : " ends") + " in mid-air") }));
+  };
+  if (want("wires")) {
+    const t1 = now(), list = [...wires];
+    scene.traverseVisible((o) => { if (o.isLine && o.userData.wire) list.push({ name: typeof o.userData.wire === "string" ? o.userData.wire : o.name || "wire", object: o }); });
+    for (const f of list.length ? checkWires(list, wireEnds, (o) => excluded.has(o) || skipMat(Array.isArray(o.material) ? o.material[0] : o.material), { join: O.wireJoin, gap: O.wireGap, anchor: O.wireAnchor }) : []) {
+      const p = V(f.p), A = areaOf(p); if (O.area && !chosen.includes(A)) continue;
+      issues.push({ type: f.type, area: A ? A.name : null, at: where(p), amount: f.amount, what: f.what, objects: f.objects, cam: cam(V(f.from), p) });
+    }
+    stats.wires = list.length; stats.wiresSeconds = +((now() - t1) / 1000).toFixed(1);
   }
   /* ======== surfaces: the color of a track's bed, or of a road, that changes all at once along the way ======== */
   // Looks straight down on each way at points across it every half metre and takes the color of the highest surface near the

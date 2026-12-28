@@ -164,3 +164,23 @@ test("surfaces: with render(), a bed painted flat beside one of real ties is fou
   assert.deepEqual(run({}), []);
   const is = run({ render }); assert.equal(is.length, 1, JSON.stringify(is)); assert.match(is[0].what, /in pictures/); assert.ok(Math.abs(is[0].at.z) < 2);
 });
+
+test("wires: a gap, and an end in mid-air, are reported; joined pieces, an end on a pole, and one given as right are not", () => {
+  const scene = new THREE.Scene(), pole = new THREE.Mesh(new THREE.BoxGeometry(0.3, 8, 0.3), new THREE.MeshStandardMaterial()); pole.position.set(0, 4, 100.1); scene.add(pole);
+  const line = (x, ...cuts) => cuts.map(([a, b]) => ({ name: "wire " + x, segments: Array.from({ length: Math.ceil((b - a) / 10) }, (_, i) => [[x, 6, a + i * 10], [x, 6, Math.min(a + (i + 1) * 10, b)]]) }));
+  const run = (wires, extra = {}) => lintScene({ THREE, scene, wires, options: { only: ["wires"] }, wireEnds: [(p) => p.z < -99 || (p.x > 5 && p.z > 99)], ...extra }).issues;
+  assert.deepEqual(run(line(0, [-100, 100])), []);                                  // to the pole
+  assert.deepEqual(run(line(10, [-100, 100])), []);                                 // to an end that's meant to be there
+  const gap = run(line(10, [-100, -40], [45, 100]));
+  assert.equal(gap.length, 1, JSON.stringify(gap)); assert.equal(gap[0].type, "wire-gap"); assert.ok(Math.abs(gap[0].amount - 85) < 0.1); assert.ok(Math.abs(gap[0].at.z - 2.5) < 0.1);
+  // a siding's wire that stops 2 m short of the one it should join, and one that reaches it
+  const siding = (x) => [...line(10, [-100, 100]), { name: "siding", points: [[30, 6, -100], [x, 6, 0]] }];
+  assert.deepEqual(run(siding(12)).map((q) => [q.type, q.objects[0]]), [["wire-end", "siding"]]);
+  assert.deepEqual(run(siding(10)), []);
+  // two wires, one above the other, with the same gap: one issue; a doubled piece doesn't hide it
+  const two = [6, 7.2].flatMap((y) => [[-100, -20], [20, 100]].map(([a, b]) => ({ name: "y" + y, points: [[10, y, a], [10, y, b]] })));
+  assert.match(run([...two, two[0]])[0].what, /^2 wires stop and start again 40.00 m/); assert.equal(run([...two, two[0]]).length, 1);
+  // a Line in the scene, marked as a wire
+  const l = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([[40, 6, -100], [40, 6, 0]].map((p) => new THREE.Vector3(...p))), new THREE.LineBasicMaterial()); l.userData.wire = "catenary"; scene.add(l);
+  assert.deepEqual(run([]).map((q) => [q.type, q.objects[0]]), [["wire-end", "catenary"]]);
+});
